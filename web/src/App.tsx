@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { Route, Routes, useLocation } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { Boundary } from "./components/Boundary";
 import { type Theme, ThemeContext } from "./components/charts";
 import { Gate, Shell } from "./components/Shell";
 import { session, UNAUTHORIZED } from "./lib/api";
 import { Assignments } from "./pages/Assignments";
-import { BatchDetailPage } from "./pages/BatchDetail";
-import { Batches } from "./pages/Batches";
+import { HomeworkPage } from "./pages/Homework";
 import { Overview } from "./pages/Overview";
 import { SubmissionPage } from "./pages/Submission";
 import { System } from "./pages/System";
@@ -39,8 +38,8 @@ export function App() {
           <Boundary resetKey={location.pathname}>
           <Routes>
             <Route path="/" element={<Overview />} />
-            <Route path="/batches" element={<Batches />} />
-            <Route path="/batches/:id" element={<BatchDetailPage />} />
+            <Route path="/homework" element={<HomeworkPage />} />
+            <Route path="/batches/*" element={<Navigate to="/homework" replace />} />
             <Route path="/submissions/:id" element={<SubmissionPage />} />
             <Route path="/assignments" element={<Assignments />} />
             <Route path="/system" element={<System />} />

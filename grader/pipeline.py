@@ -61,6 +61,29 @@ def create_batch(store: Store, assignment: str, paths: list[Path]) -> str:
     )
 
 
+def add_to_batch(store: Store, batch: str, paths: list[Path]) -> list[dict]:
+    """Import more archives into a batch; one outcome per input, in input order."""
+    data = store.get("batch", batch)["data"]
+    config = frozen(store, data["assignment_id"])
+    ids, outcomes = list(data["submission_ids"]), []
+    for path in paths:
+        try:
+            id = import_submission(store, data["assignment_id"], path, config.policy)
+        except (UnsafeArchive, ValueError, OSError) as exc:
+            outcomes.append({"outcome": "rejected", "error": type(exc).__name__})
+            continue
+        if id in ids:
+            outcomes.append({"outcome": "duplicate", "id": id})
+            continue
+        ids.append(id)
+        flags = store.get("submission", id)["data"]["flags"]
+        outcomes.append({"outcome": "added", "id": id, "unsafe": "UNSAFE_ARCHIVE" in flags})
+    data = store.get("batch", batch)["data"]
+    data["submission_ids"] += [id for id in ids if id not in data["submission_ids"]]
+    store.update("batch", batch, data)
+    return outcomes
+
+
 def fallback_plan(artifacts: list[Artifact]) -> AdapterPlan:
     targets = []
     non_main = [

@@ -107,6 +107,16 @@ class Store:
             if not result.rowcount:
                 raise ValueError(f"unknown {table}: {id}")
 
+    def delete(self, table: str, id: str):
+        with self.engine.begin() as conn:
+            conn.execute(self.tables[table].delete().where(self.tables[table].c.id == id))
+
+    def purge(self, parent: str):
+        """Drop every record kept under a parent, history included; used only by deletion."""
+        with self.engine.begin() as conn:
+            for table in self.tables.values():
+                conn.execute(table.delete().where(table.c.parent_id == parent))
+
     def audit(
         self,
         action: str,

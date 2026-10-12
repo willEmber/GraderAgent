@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import shutil
+from pathlib import Path
 
 from grader.domain import Score
 from grader.scoring import provisional, total
@@ -192,3 +194,63 @@ def adjust_personal(
     store.audit(
         "review.personal", submission, actor, reason, after={"alias": alias, "adjustment": value}
     )
+
+
+def remove(path: Path):
+    if path.is_dir():
+        # Extracted trees are stored read-only.
+        for p in [path, *path.rglob("*")]:
+            if p.is_dir() and not p.is_symlink():
+                p.chmod(0o700)
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def delete_submission(store: Store, submission: str, actor: str):
+    """Erase a submission with its records, files and history; only the deletion stays audited."""
+    if not actor.strip():
+        raise ValueError("actor is required")
+    record = store.get("submission", submission)["data"]
+    runs = [row["id"] for row in store.list("run_attempt", submission)]
+    derived = {row["data"].get("derived_hash") for row in store.list("artifact", submission)}
+    batches = [r for r in store.list("batch") if submission in r["data"]["submission_ids"]]
+    store.purge(submission)
+    store.delete("submission", submission)
+    for row in batches:
+        data = row["data"]
+        data["submission_ids"] = [id for id in data["submission_ids"] if id != submission]
+        store.update("batch", row["id"], data)
+        # Earlier exports still carry this submission; they are regenerated on the next export.
+        remove(store.root / "exports" / row["id"])
+    remove(store.root / "extracted" / submission)
+    for run in runs:
+        remove(store.root / "runs" / run)
+    for suffix in ("md", "json"):
+        remove(store.root / "exports" / "drafts" / f"{submission}.{suffix}")
+    # Originals and extracted text are content-addressed and may be shared with another record.
+    derived -= {row["data"].get("derived_hash") for row in store.list("artifact")} | {None}
+    for name in derived:
+        remove(store.root / "derived" / f"{name}.json")
+    if all(r["data"]["archive_hash"] != record["archive_hash"] for r in store.list("submission")):
+        remove(store.root / record["original"])
+    store.audit(
+        "submission.delete",
+        batches[0]["id"] if batches else submission,
+        actor,
+        "teacher deleted submission",
+        before={"group_alias": record["group_alias"], "archive_hash": record["archive_hash"]},
+    )
+
+
+def keep_latest_batch(store: Store):
+    """The management page works on one batch: earlier batches and their submissions are erased."""
+    *stale, latest = store.list("batch") or [None]
+    if not stale:
+        return
+    for row in store.list("submission"):
+        if row["id"] not in latest["data"]["submission_ids"]:
+            delete_submission(store, row["id"], "local")
+    for row in stale:
+        store.delete("batch", row["id"])
+        remove(store.root / "exports" / row["id"])

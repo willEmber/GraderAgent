@@ -1,39 +1,47 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, ChevronRight, Download, FileDown, Loader2, Play, RotateCw } from "lucide-react";
+import {
+  ChevronRight, Download, FileArchive, FileDown, FileStack, Loader2, Play, RotateCw, Trash2, UploadCloud, X,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { CountUp, Meter, StageTrack, Stat } from "../components/charts";
 import {
   Button, Card, Dialog, ease, Empty, ErrorNote, Notice, Page, PageHeader, Pill, Segmented, Skeleton, Stagger, Tip, useToast,
 } from "../components/ui";
 import {
-  type BatchDetail, download, type ExportFile, get, type Job, post, type SubmissionRow, type SubmissionStatus, type TestStatus,
+  type BatchDetail, download, type ExportFile, get, type Homework, type Job, post, type SubmissionRow,
+  type SubmissionStatus, type TestStatus, upload,
 } from "../lib/api";
 import {
-  flagOf, fmtBytes, fmtScore, fmtTime, shortId, stageLabel, submissionStatus, testStatus, toneVar,
+  flagOf, fmtBytes, fmtScore, stageLabel, submissionStatus, testStatus, toneVar,
 } from "../lib/format";
 
 import { GradeTable } from "./GradeTable";
 
 type Filter = "ALL" | "PENDING" | "DONE" | "FLAGGED";
 
-export function BatchDetailPage() {
-  const { id = "" } = useParams();
+const HOMEWORK = ["batch", "current"];
+const LOCKED = ["APPROVED", "EXPORTED"];
+const ROW = "grid grid-cols-[18px_148px_108px_1fr_168px_132px_56px] items-center gap-3";
+
+export function HomeworkPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [jobId, setJobId] = useState<string | null>(null);
-  const [runOpen, setRunOpen] = useState(false);
+  // "all" 表示批改全部作业，某一行表示只重新批改这一份。
+  const [runFor, setRunFor] = useState<SubmissionRow | "all" | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [doomed, setDoomed] = useState<SubmissionRow[]>([]);
   const [filter, setFilter] = useState<Filter>("ALL");
   const [params, setParams] = useSearchParams();
   const chosen = params.get("view");
 
-  const batch = useQuery({
-    queryKey: ["batch", id],
-    queryFn: () => get<BatchDetail>(`/batches/${id}`),
-  });
-  const activeJob = jobId ?? batch.data?.active_job ?? null;
+  const home = useQuery({ queryKey: HOMEWORK, queryFn: () => get<Homework>("/homework") });
+  const batch = home.data?.batch ?? null;
+  const activeJob = jobId ?? batch?.active_job ?? null;
   const job = useQuery({
     queryKey: ["job", activeJob],
     queryFn: () => get<Job>(`/jobs/${activeJob}`),
@@ -49,33 +57,33 @@ export function BatchDetailPage() {
     if (activeJob && !jobId) setJobId(activeJob);
   }, [activeJob, jobId]);
   useEffect(() => {
-    queryClient.invalidateQueries({ queryKey: ["batch", id] });
+    queryClient.invalidateQueries({ queryKey: HOMEWORK });
     if (jobState === "done" || jobState === "error") {
       queryClient.invalidateQueries({ queryKey: ["overview"] });
-      if (jobState === "done") toast("ok", "本批作业已批改完成");
+      if (jobState === "done") toast("ok", "作业已批改完成");
       else toast("ok", "本次批改已结束，个别作业没有处理完，可以稍后重新批改");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doneCount, jobState]);
 
   const rows = useMemo(() => {
-    const all = batch.data?.submissions ?? [];
-    if (filter === "PENDING") return all.filter((s) => !["APPROVED", "EXPORTED"].includes(s.status));
-    if (filter === "DONE") return all.filter((s) => ["APPROVED", "EXPORTED"].includes(s.status));
+    const all = batch?.submissions ?? [];
+    if (filter === "PENDING") return all.filter((s) => !LOCKED.includes(s.status));
+    if (filter === "DONE") return all.filter((s) => LOCKED.includes(s.status));
     if (filter === "FLAGGED") return all.filter((s) => s.flags.length);
     return all;
-  }, [batch.data, filter]);
+  }, [batch, filter]);
 
   // 已有批改结果时默认直接显示成绩表；还没批改时显示作业列表。
   const view =
     chosen === "grades" || chosen === "list"
       ? chosen
-      : batch.data?.submissions.some((s) => s.status !== "IMPORTED")
+      : batch?.submissions.some((s) => s.status !== "IMPORTED")
         ? "grades"
         : "list";
 
-  if (batch.error) return <Page><ErrorNote error={batch.error} /></Page>;
-  if (!batch.data)
+  if (home.error) return <Page><ErrorNote error={home.error} /></Page>;
+  if (!home.data)
     return (
       <Page>
         <Skeleton className="mb-7 h-12 w-72" />
@@ -83,44 +91,73 @@ export function BatchDetailPage() {
       </Page>
     );
 
-  const data = batch.data;
+  const uploadDialog = <UploadDialog open={uploading} onOpenChange={setUploading} />;
+  const uploadButton = (variant: "primary" | "secondary") => (
+    <Button variant={variant} icon={<UploadCloud size={15} />} onClick={() => setUploading(true)}>
+      上传作业
+    </Button>
+  );
+
+  if (!batch || batch.submission_count === 0)
+    return (
+      <Page>
+        <PageHeader
+          eyebrow="作业管理"
+          title="作业管理"
+          description="在这里上传、删除和批改学生作业，查看成绩并导出。"
+        />
+        <Card rise={false}>
+          {home.data.ready ? (
+            <Empty icon={<FileStack size={20} />} title="还没有作业" action={uploadButton("primary")}>
+              上传学生提交的压缩包，每个压缩包对应一个小组的作业。
+            </Empty>
+          ) : (
+            <Empty
+              icon={<FileStack size={20} />}
+              title="还没有启用评分标准"
+              action={<Link to="/assignments"><Button variant="primary">去启用评分标准</Button></Link>}
+            >
+              启用评分标准之后，就可以在这里上传学生作业。
+            </Empty>
+          )}
+        </Card>
+        {uploadDialog}
+      </Page>
+    );
+
+  const data = batch;
   const count = (keys: SubmissionStatus[]) => keys.reduce((n, k) => n + (data.status_counts[k] ?? 0), 0);
   const running = jobState === "queued" || jobState === "running";
-  const pendingApproval = data.submissions.filter((s) => !["APPROVED", "EXPORTED"].includes(s.status));
+  const pendingApproval = data.submissions.filter((s) => !LOCKED.includes(s.status));
+  const chosenRows = data.submissions.filter((s) => picked.includes(s.id));
+  const toggle = (id: string) =>
+    setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  const allPicked = rows.length > 0 && rows.every((r) => picked.includes(r.id));
 
   return (
     <Page>
-      <Link to="/batches" className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
-        <ArrowLeft size={13} /> 全部批次
-      </Link>
       <PageHeader
-        eyebrow={`批次 · ${fmtTime(data.created_at)} 创建`}
-        title={<span className="font-mono">{shortId(data.id)}</span>}
-        description={`共 ${data.submission_count} 份作业，按小组编号显示，不显示学生姓名。`}
+        eyebrow="作业管理"
+        title="作业管理"
+        description={`共 ${data.submission_count} 份作业。在“作业列表”里可以删除作业，或单独重新批改某一份。`}
         actions={
-          <Button
-            variant="primary"
-            icon={running ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
-            disabled={running || data.submission_count === 0}
-            onClick={() => setRunOpen(true)}
-          >
-            {running ? "批改中" : "开始批改"}
-          </Button>
+          <div className="flex gap-2">
+            {uploadButton("secondary")}
+            <Button
+              variant="primary"
+              icon={running ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
+              disabled={running}
+              onClick={() => setRunFor("all")}
+            >
+              {running ? "批改中" : "开始批改"}
+            </Button>
+          </div>
         }
       />
 
-      {data.import_errors.length > 0 && (
-        <div className="mb-4">
-          <Notice>
-            有 {data.import_errors.length} 个文件没有通过安全检查，未能导入（第{" "}
-            {data.import_errors.map((e) => e.input_index).join("、")} 个），其余已正常导入。
-          </Notice>
-        </div>
-      )}
-
       <Stagger className="grid grid-cols-12 gap-4">
         <Card className="col-span-3">
-          <Stat label="作业" value={<CountUp value={data.submission_count} />} sub="按小组编号显示" />
+          <Stat label="作业" value={<CountUp value={data.submission_count} />} sub="每个压缩包是一个小组的作业" />
         </Card>
         <Card className="col-span-3">
           <Stat
@@ -170,7 +207,7 @@ export function BatchDetailPage() {
         {view === "grades" && (
           <>
             <div className="col-span-12">
-              <GradeTable batchId={data.id} refreshKey={`${doneCount}-${jobState}`} />
+              <GradeTable batchId={data.id} refreshKey={`${doneCount}-${jobState}-${data.submission_count}`} />
             </div>
             <div className="col-span-4 col-start-9">
               <ExportPanel batch={data} pending={pendingApproval} />
@@ -183,6 +220,17 @@ export function BatchDetailPage() {
         <Card
           className="col-span-8"
           title="作业列表"
+          hint={
+            chosenRows.length > 0 && (
+              <span className="flex items-center gap-2 text-ink-2">
+                已选 {chosenRows.length} 份
+                <Button size="sm" variant="danger" icon={<Trash2 size={13} />} onClick={() => setDoomed(chosenRows)}>
+                  删除所选
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setPicked([])}>取消选择</Button>
+              </span>
+            )
+          }
           actions={
             <Segmented
               id="batch-filter"
@@ -202,7 +250,14 @@ export function BatchDetailPage() {
               <Empty title="没有符合条件的作业" />
             ) : (
               <div role="table">
-                <div role="row" className="grid grid-cols-[148px_108px_1fr_168px_148px_20px] items-center gap-3 px-3 pb-2 text-[11px] text-ink-3">
+                <div role="row" className={clsx(ROW, "px-3 pb-2 text-[11px] text-ink-3")}>
+                  <input
+                    type="checkbox"
+                    aria-label="全选"
+                    checked={allPicked}
+                    onChange={() => setPicked(allPicked ? [] : rows.map((r) => r.id))}
+                    className="accent-[var(--accent)]"
+                  />
                   <span>小组</span>
                   <span>状态</span>
                   <span>提示</span>
@@ -220,7 +275,14 @@ export function BatchDetailPage() {
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.25, ease }}
                     >
-                      <SubmissionLine row={row} cases={data.test_cases} />
+                      <SubmissionLine
+                        row={row}
+                        cases={data.test_cases}
+                        picked={picked.includes(row.id)}
+                        onPick={() => toggle(row.id)}
+                        onRerun={running ? undefined : () => setRunFor(row)}
+                        onDelete={() => setDoomed([row])}
+                      />
                     </motion.div>
                   ))}
                 </AnimatePresence>
@@ -258,10 +320,21 @@ export function BatchDetailPage() {
         )}
       </Stagger>
 
+      {uploadDialog}
+      <DeleteDialog
+        rows={doomed}
+        onClose={() => setDoomed([])}
+        onDeleted={() => {
+          setPicked([]);
+          // 进度面板里可能还列着刚删掉的作业，批改已结束时一并收起。
+          if (!running) setJobId(null);
+        }}
+      />
       <RunDialog
-        open={runOpen}
-        onOpenChange={setRunOpen}
+        open={runFor !== null}
+        onOpenChange={(open) => !open && setRunFor(null)}
         batch={data}
+        only={runFor === "all" ? null : runFor}
         onStarted={(started) => {
           setJobId(started.id);
           queryClient.setQueryData(["job", started.id], started);
@@ -272,16 +345,50 @@ export function BatchDetailPage() {
   );
 }
 
-function SubmissionLine({ row, cases }: { row: SubmissionRow; cases: { id: string; title: string }[] }) {
+function SubmissionLine({
+  row,
+  cases,
+  picked,
+  onPick,
+  onRerun,
+  onDelete,
+}: {
+  row: SubmissionRow;
+  cases: { id: string; title: string }[];
+  picked: boolean;
+  onPick: () => void;
+  onRerun?: () => void;
+  onDelete: () => void;
+}) {
+  const navigate = useNavigate();
   const status = submissionStatus[row.status];
   return (
-    <Link
-      to={`/submissions/${row.id}`}
+    <div
       role="row"
-      className="group grid grid-cols-[148px_108px_1fr_168px_148px_20px] items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2"
+      onClick={() => navigate(`/submissions/${row.id}`)}
+      className={clsx(
+        ROW,
+        "group cursor-pointer rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2",
+        picked && "bg-accent-soft",
+      )}
     >
+      <input
+        type="checkbox"
+        aria-label={`选择 ${row.label}`}
+        checked={picked}
+        onClick={(e) => e.stopPropagation()}
+        onChange={onPick}
+        className="accent-[var(--accent)]"
+      />
       <span className="min-w-0">
-        <span className="block truncate font-medium" title={row.label}>{row.label}</span>
+        <Link
+          to={`/submissions/${row.id}`}
+          onClick={(e) => e.stopPropagation()}
+          className="block truncate font-medium group-hover:text-accent"
+          title={row.label}
+        >
+          {row.label}
+        </Link>
         {row.members.length > 0 && (
           <span className="num block truncate text-[11px] text-ink-3">{row.members.map((m) => m.student_id).filter(Boolean).join(" ")}</span>
         )}
@@ -329,8 +436,217 @@ function SubmissionLine({ row, cases }: { row: SubmissionRow; cases: { id: strin
           <span className="text-[15px] font-semibold">{fmtScore(row.proposed_total)}</span>
         )}
       </span>
-      <ChevronRight size={15} className="text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
-    </Link>
+      <span className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+        <Tip label={LOCKED.includes(row.status) ? "成绩已确认，撤销确认后才能重新批改" : "重新批改这一份"}>
+          <button
+            aria-label="重新批改"
+            disabled={!onRerun || row.busy || LOCKED.includes(row.status)}
+            onClick={onRerun}
+            className="grid size-6 place-items-center rounded-md text-ink-3 hover:bg-surface hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+          >
+            <RotateCw size={13} />
+          </button>
+        </Tip>
+        <Tip label={row.busy ? "正在批改，结束后才能删除" : "删除这份作业"}>
+          <button
+            aria-label="删除"
+            disabled={row.busy}
+            onClick={onDelete}
+            className="grid size-6 place-items-center rounded-md text-ink-3 hover:bg-bad/10 hover:text-bad disabled:pointer-events-none disabled:opacity-40"
+          >
+            <Trash2 size={13} />
+          </button>
+        </Tip>
+        <ChevronRight size={15} className="text-ink-3" />
+      </span>
+    </div>
+  );
+}
+
+function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [over, setOver] = useState(false);
+
+  const add = (list: FileList | File[]) => {
+    const zips = Array.from(list).filter((f) => f.name.toLowerCase().endsWith(".zip"));
+    if (zips.length < Array.from(list).length) toast("error", "只能上传 ZIP 压缩包，其他文件已忽略");
+    setFiles((current) => [
+      ...current,
+      ...zips.filter((f) => !current.some((c) => c.name === f.name && c.size === f.size)),
+    ]);
+  };
+
+  const send = useMutation({
+    mutationFn: () => {
+      const form = new FormData();
+      files.forEach((file) => form.append("files", file));
+      return upload<Homework>("/homework/upload", form);
+    },
+    onSuccess: (result) => {
+      queryClient.setQueryData(HOMEWORK, { batch: result.batch, ready: result.ready });
+      queryClient.invalidateQueries({ queryKey: ["overview"] });
+      const outcomes = result.outcomes ?? [];
+      const names = (kind: string) => files.filter((_, i) => outcomes[i]?.outcome === kind).map((f) => f.name);
+      const added = outcomes.filter((o) => o.outcome === "added");
+      const unsafe = added.filter((o) => o.unsafe).length;
+      const parts = [`新增 ${added.length} 份作业`];
+      if (unsafe) parts.push(`其中 ${unsafe} 份没有通过安全检查，需要查看`);
+      if (names("duplicate").length) parts.push(`已存在、已跳过：${names("duplicate").join("、")}`);
+      if (names("rejected").length) parts.push(`未能导入：${names("rejected").join("、")}`);
+      toast(names("rejected").length ? "error" : "ok", parts.join("；"));
+      setFiles([]);
+      onOpenChange(false);
+    },
+  });
+
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault();
+    setOver(false);
+    add(event.dataTransfer.files);
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="上传作业"
+      description="每个压缩包对应一个小组的作业。系统会先做安全检查，压缩包里自带的脚本和程序不会被运行；已经上传过的压缩包会自动跳过。"
+      width={560}
+    >
+      <div className="space-y-5">
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={onDrop}
+          onClick={() => input.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === "Enter" && input.current?.click()}
+          className={clsx(
+            "flex cursor-pointer flex-col items-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors",
+            over ? "border-accent bg-accent-soft" : "border-line-strong hover:bg-surface-2",
+          )}
+        >
+          <motion.div animate={{ y: over ? -4 : 0 }} className="text-ink-3">
+            <UploadCloud size={26} strokeWidth={1.5} />
+          </motion.div>
+          <div className="mt-2 text-[13px] font-medium">把压缩包拖到这里，或点击选择</div>
+          <div className="mt-0.5 text-xs text-ink-3">可以一次选择多个小组的作业</div>
+          <input
+            ref={input}
+            type="file"
+            accept=".zip"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files) add(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        {files.length > 0 && (
+          <ul className="max-h-40 space-y-1 overflow-y-auto">
+            <AnimatePresence initial={false}>
+              {files.map((file) => (
+                <motion.li
+                  key={file.name + file.size}
+                  layout
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="flex items-center gap-2 overflow-hidden rounded-lg bg-surface-2 px-2.5 text-[13px]"
+                >
+                  <FileArchive size={14} className="shrink-0 text-ink-3" />
+                  <span className="min-w-0 flex-1 truncate py-1.5">{file.name}</span>
+                  <span className="num text-xs text-ink-3">{fmtBytes(file.size)}</span>
+                  <button
+                    aria-label="移除"
+                    onClick={() => setFiles((list) => list.filter((f) => f !== file))}
+                    className="text-ink-3 hover:text-ink"
+                  >
+                    <X size={14} />
+                  </button>
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        )}
+
+        {send.error && <ErrorNote error={send.error} />}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
+          <Button variant="primary" loading={send.isPending} disabled={files.length === 0} onClick={() => send.mutate()}>
+            上传 {files.length || ""} 个压缩包
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function DeleteDialog({
+  rows,
+  onClose,
+  onDeleted,
+}: {
+  rows: SubmissionRow[];
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const confirmed = rows.filter((r) => LOCKED.includes(r.status)).length;
+  const remove = useMutation({
+    mutationFn: async () => {
+      // 逐份删除；中途出错时，已删掉的不会恢复，列表会按实际情况刷新。
+      for (const row of rows) await post<Homework>(`/submissions/${row.id}/delete`);
+    },
+    onSuccess: () => {
+      toast("ok", `已删除 ${rows.length} 份作业`);
+      onDeleted();
+      onClose();
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: HOMEWORK });
+      queryClient.invalidateQueries({ queryKey: ["grades"] });
+      queryClient.invalidateQueries({ queryKey: ["overview"] });
+    },
+  });
+  return (
+    <Dialog
+      open={rows.length > 0}
+      onOpenChange={(open) => !open && !remove.isPending && onClose()}
+      title={`删除 ${rows.length} 份作业`}
+      description="删除后无法恢复：压缩包、批改结果、教师改分和操作记录都会一并清除，之前导出的成绩表也会作废，需要重新导出。"
+    >
+      <ul className="max-h-40 space-y-1 overflow-y-auto">
+        {rows.map((row) => (
+          <li key={row.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[13px]">
+            <span className="min-w-0 truncate">{row.label}</span>
+            <Pill tone={submissionStatus[row.status].tone}>{submissionStatus[row.status].label}</Pill>
+          </li>
+        ))}
+      </ul>
+      {confirmed > 0 && (
+        <div className="mt-3">
+          <Notice>其中 {confirmed} 份的成绩已经确认，删除后这些成绩也不再保留。</Notice>
+        </div>
+      )}
+      {remove.error && <div className="mt-3"><ErrorNote error={remove.error} /></div>}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="ghost" disabled={remove.isPending} onClick={onClose}>取消</Button>
+        <Button variant="danger" icon={<Trash2 size={15} />} loading={remove.isPending} onClick={() => remove.mutate()}>
+          删除
+        </Button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -390,21 +706,24 @@ function RunDialog({
   open,
   onOpenChange,
   batch,
+  only,
   onStarted,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   batch: BatchDetail;
+  only: SubmissionRow | null;
   onStarted: (job: Job) => void;
 }) {
   const [mode, setMode] = useState<"resume" | "from" | "force">("resume");
   const [stage, setStage] = useState("review");
   const [offline, setOffline] = useState(false);
-  const locked = batch.submissions.filter((s) => ["APPROVED", "EXPORTED"].includes(s.status)).length;
+  const locked = only ? 0 : batch.submissions.filter((s) => LOCKED.includes(s.status)).length;
   const run = useMutation({
     mutationFn: () =>
       post<Job>(`/batches/${batch.id}/run`, {
         offline,
+        only: only?.id ?? null,
         force: mode === "force",
         from_stage: mode === "from" ? stage : null,
       }),
@@ -422,7 +741,7 @@ function RunDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="开始批改"
+      title={only ? `重新批改：${only.label}` : "开始批改"}
       description="系统会在隔离、断网的环境里用源码重新编译并运行学生程序；压缩包里自带的脚本和程序不会被运行。"
     >
       <div className="space-y-2">
@@ -494,7 +813,7 @@ function ExportPanel({ batch, pending }: { batch: BatchDetail; pending: Submissi
   const exporting = useMutation({
     mutationFn: () => post<ExportFile[]>(`/batches/${batch.id}/export`, { format: "all" }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["batch", batch.id] });
+      queryClient.invalidateQueries({ queryKey: HOMEWORK });
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       toast("ok", "成绩表和报告已生成");
     },

@@ -74,7 +74,7 @@ export function Assignments() {
       <PageHeader
         eyebrow="评分标准"
         title="评分标准与测试项目"
-        description="这里是批改所依据的分值构成和测试项目。启用后，用它创建的批次不会再受后续修改的影响。"
+        description="这里是批改所依据的分值构成和测试项目。启用后，已经上传的作业不会再受后续修改的影响。"
         actions={
           <>
             <Button icon={<ClipboardCheck size={15} />} loading={validate.isPending} onClick={() => validate.mutate()}>
@@ -90,7 +90,7 @@ export function Assignments() {
       {list.data?.length === 0 && (
         <Card rise={false}>
           <Empty icon={<ClipboardList size={20} />} title="还没有启用评分标准">
-            点击“启用评分标准”，之后就可以创建批次、导入学生作业了。
+            点击“启用评分标准”，之后就可以到“作业管理”上传学生作业了。
           </Empty>
         </Card>
       )}
@@ -170,7 +170,7 @@ function Detail({ data }: { data: AssignmentDetail }) {
 
   return (
     <Stagger className="grid grid-cols-12 gap-4">
-      <Card className="col-span-5" title="分值构成" hint={`${fmtTime(data.created_at)} 启用 · ${data.batch_count} 个批次正在使用`}>
+      <Card className="col-span-5" title="分值构成" hint={`${fmtTime(data.created_at)} 启用${data.batch_count ? " · 正在使用" : ""}`}>
         <div className="px-3 pb-3 pt-1">
           <EChart option={option} height={380} label="分值构成：内圈为五个部分，中圈为评分项，外圈为评分方式" />
         </div>

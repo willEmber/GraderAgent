@@ -129,6 +129,15 @@ export interface BatchDetail extends BatchSummary {
   exports: ExportFile[];
 }
 
+/** 作业管理页的数据：全部作业都在同一份列表里；还没上传过作业时 batch 为空。 */
+export interface Homework {
+  batch: BatchDetail | null;
+  /** 是否已有可用的评分标准。 */
+  ready: boolean;
+  /** 仅上传接口返回：按上传顺序给出每个压缩包的结果。 */
+  outcomes?: { outcome: "added" | "duplicate" | "rejected"; id?: string; unsafe?: boolean }[];
+}
+
 export interface GradeItem {
   id: string;
   title: string;

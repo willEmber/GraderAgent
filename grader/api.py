@@ -20,7 +20,14 @@ from grader.domain import Model
 from grader.exporter import export_batch, report
 from grader.indexer import Anonymizer, identity_view
 from grader.llm import CompatibleProvider
-from grader.pipeline import STAGES, Pipeline, create_batch, environment_checks, run_each
+from grader.pipeline import (
+    STAGES,
+    Pipeline,
+    add_to_batch,
+    create_batch,
+    environment_checks,
+    run_each,
+)
 from grader.store import Store, new_id, now
 
 EXPORT_FORMATS = Literal["all", "csv", "json", "html", "markdown"]
@@ -214,6 +221,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="GraderAgent", docs_url=None, redoc_url=None, openapi_url=None)
     jobs = Jobs(store)
+    reviewer.keep_latest_batch(store)
 
     sessions: dict[str, tuple[str, float]] = {}
     failures: list[float] = []
@@ -486,16 +494,27 @@ def create_app(
         store.audit("assignment.freeze_request", id, body.actor, "web freeze request")
         return assignment_view(store.get("assignment", id))
 
-    @api.get("/batches")
-    def batches():
-        return [batch_view(row) for row in reversed(store.list("batch"))]
+    def homework_view() -> dict:
+        # Teachers manage one list of submissions; the batch behind it is an internal container.
+        rows = store.list("batch")
+        return {
+            "batch": batch_view(rows[-1], detail=True) if rows else None,
+            "ready": bool(rows or store.list("assignment")),
+        }
 
-    @api.post("/batches")
-    def batch_create(
-        assignment_id: str = Form(...),
+    @api.get("/homework")
+    def homework():
+        return homework_view()
+
+    @api.post("/homework/upload")
+    def homework_upload(
         actor: str = Form(..., min_length=1, max_length=64),
         files: list[UploadFile] = File(...),
     ):
+        batches, assignments = store.list("batch"), store.list("assignment")
+        if not batches and not assignments:
+            raise ValueError("请先启用评分标准，再上传作业")
+        assignment_id = batches[-1]["data"]["assignment_id"] if batches else assignments[-1]["id"]
         config = frozen(store, assignment_id)
         limit = config.policy.max_archive_mb * 1024**2
         scratch = store.root / "uploads" / new_id("upload")
@@ -517,11 +536,18 @@ def create_app(
                             raise ValueError("archive size exceeded")
                         stream.write(chunk)
                 paths.append(target)
-            id = create_batch(store, assignment_id, paths)
+            id = batches[-1]["id"] if batches else create_batch(store, assignment_id, [])
+            outcomes = add_to_batch(store, id, paths)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        store.audit("batch.create", id, actor, "web upload", after=len(paths))
-        return batch_view(store.get("batch", id), detail=True)
+        store.audit(
+            "batch.upload",
+            id,
+            actor,
+            "web upload",
+            after=dict(Counter(o["outcome"] for o in outcomes)),
+        )
+        return homework_view() | {"outcomes": outcomes}
 
     @api.get("/batches/{id}")
     def batch(id: str):
@@ -845,6 +871,12 @@ def create_app(
             store, id, body.student_alias, body.adjustment, body.actor, body.reason
         )
         return submission(id)
+
+    @api.post("/submissions/{id}/delete")
+    def delete(id: str, body: Actor):
+        not_busy(id)
+        reviewer.delete_submission(store, id, body.actor)
+        return homework_view()
 
     @api.post("/submissions/{id}/members")
     def members(id: str, body: MembersBody):

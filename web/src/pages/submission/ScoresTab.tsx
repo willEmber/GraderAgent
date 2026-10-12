@@ -45,7 +45,7 @@ export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: st
   if (data.scores.length === 0)
     return (
       <div className="card px-6 py-12 text-center text-[13px] text-ink-3">
-        这份作业还没有批改结果。{data.import_error ? "压缩包没有通过安全检查，未能导入。" : "请先回到批次页开始批改。"}
+        这份作业还没有批改结果。{data.import_error ? "压缩包没有通过安全检查，未能导入。" : "请先回到作业管理页开始批改。"}
       </div>
     );
 

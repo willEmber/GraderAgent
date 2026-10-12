@@ -16,14 +16,14 @@ import {
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
-import { type BatchSummary, get, login, logout, type Overview, session } from "../lib/api";
-import { shortId, submissionStatus } from "../lib/format";
+import { get, login, logout, type Overview, session } from "../lib/api";
+import { submissionStatus } from "../lib/format";
 import type { Theme } from "./charts";
 import { Button, Dialog, ease, ErrorNote, Field, Input, Pill, Tip } from "./ui";
 
 const NAV = [
   { to: "/", label: "总览", icon: LayoutDashboard, end: true },
-  { to: "/batches", label: "作业批次", icon: Boxes, match: ["/batches", "/submissions"] },
+  { to: "/homework", label: "作业管理", icon: Boxes, match: ["/homework", "/submissions"] },
   { to: "/assignments", label: "评分标准", icon: ClipboardList },
   { to: "/system", label: "系统状态", icon: Activity },
 ];
@@ -116,7 +116,7 @@ export function Shell({
         <div className="mt-auto space-y-3">
           {running.length > 0 && (
             <NavLink
-              to={`/batches/${running[0].batch_id}`}
+              to="/homework"
               className="block rounded-xl border border-accent/30 bg-accent-soft p-3"
             >
               <div className="flex items-center gap-2 text-xs font-medium">
@@ -171,7 +171,7 @@ export function Shell({
             className="flex h-8 w-[300px] items-center gap-2 rounded-lg border border-line bg-surface-1 px-2.5 text-[13px] text-ink-3 transition-colors hover:border-line-strong"
           >
             <Search size={14} />
-            <span className="flex-1 text-left">搜索小组、批次或页面</span>
+            <span className="flex-1 text-left">搜索小组或页面</span>
             <kbd className="rounded border border-line bg-surface-2 px-1.5 font-mono text-[10px]">
               Ctrl K
             </kbd>
@@ -207,21 +207,9 @@ function Palette({
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  const batches = useQuery({
-    queryKey: ["batches"],
-    queryFn: () => get<BatchSummary[]>("/batches"),
-    enabled: open,
-  });
   const items = useMemo(() => {
     const all = [
       ...NAV.map((n) => ({ key: n.to, label: n.label, hint: "页面", to: n.to, extra: null as ReactNode })),
-      ...(batches.data ?? []).map((b) => ({
-        key: b.id,
-        label: `批次 ${shortId(b.id)}`,
-        hint: `${b.submission_count} 份作业`,
-        to: `/batches/${b.id}`,
-        extra: null as ReactNode,
-      })),
       ...(overview?.matrix ?? []).map((s) => ({
         key: s.id,
         label: s.label,
@@ -234,7 +222,7 @@ function Palette({
     ];
     const q = query.trim().toLowerCase();
     return q ? all.filter((i) => `${i.label} ${i.hint} ${i.key}`.toLowerCase().includes(q)) : all;
-  }, [query, batches.data, overview]);
+  }, [query, overview]);
 
   useEffect(() => {
     if (open) {
@@ -252,7 +240,7 @@ function Palette({
     <Dialog open={open} onOpenChange={onOpenChange} title="快速跳转" width={520}>
       <Input
         autoFocus
-        placeholder="输入小组编号、批次编号或页面名称"
+        placeholder="输入小组成员姓名或页面名称"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);

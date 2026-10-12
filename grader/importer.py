@@ -153,7 +153,9 @@ def import_submission(store: Store, assignment: str, source: Path, policy: Polic
         original.write_bytes(blob)
         original.chmod(0o444)
     id = new_id("submission")
-    alias = f"G{len(store.list('submission')) + 1:03}"
+    # Numbered past the highest alias in use, so a deletion never makes two groups share one.
+    taken = [int(row["data"]["group_alias"][1:]) for row in store.list("submission")]
+    alias = f"G{max(taken, default=0) + 1:03}"
     data = {
         "archive_hash": sha,
         "group_alias": alias,

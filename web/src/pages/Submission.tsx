@@ -45,11 +45,8 @@ export function SubmissionPage() {
 
   return (
     <Page>
-      <Link
-        to={data.batch_ids.length ? `/batches/${data.batch_ids[data.batch_ids.length - 1]}` : "/batches"}
-        className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink"
-      >
-        <ArrowLeft size={13} /> 返回批次
+      <Link to="/homework" className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
+        <ArrowLeft size={13} /> 返回作业管理
       </Link>
       <Summary data={data} locked={locked} approved={approved} />
       <div className="mt-6">

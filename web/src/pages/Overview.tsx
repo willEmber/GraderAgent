@@ -35,8 +35,8 @@ export function Overview() {
         title="批改进度"
         description="分数由系统按评分标准自动汇总；证据不足的项目不会按 0 分计算，正式成绩以教师确认为准。"
         actions={
-          <Link to="/batches">
-            <Button variant="primary" icon={<Boxes size={15} />}>查看批次</Button>
+          <Link to="/homework">
+            <Button variant="primary" icon={<Boxes size={15} />}>管理作业</Button>
           </Link>
         }
       />
@@ -47,14 +47,14 @@ export function Overview() {
             icon={<FileStack size={20} />}
             title="还没有导入任何作业"
             action={
-              <Link to={data.counts.assignments ? "/batches" : "/assignments"}>
+              <Link to={data.counts.assignments ? "/homework" : "/assignments"}>
                 <Button variant="primary" icon={<ArrowRight size={15} />}>
                   {data.counts.assignments ? "导入学生作业" : "先设置评分标准"}
                 </Button>
               </Link>
             }
           >
-            先在“评分标准”页启用评分标准，再到“作业批次”上传学生提交的压缩包。
+            先在“评分标准”页启用评分标准，再到“作业管理”上传学生提交的压缩包。
           </Empty>
         </Card>
       ) : (
@@ -63,7 +63,7 @@ export function Overview() {
             <Stat
               label="作业总数"
               value={<CountUp value={data.counts.submissions} />}
-              sub={`分布在 ${data.counts.batches} 个批次中`}
+              sub="在“作业管理”里上传或删除"
               icon={<FileStack size={16} />}
             />
           </Card>

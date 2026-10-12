@@ -160,30 +160,94 @@ def test_materials_stay_anonymized_and_members_are_named(client, course, tmp_pat
     assert client.get(f"{base}/artifacts/A9999.c").status_code == 404
 
 
-def test_upload_creates_batch_and_rejects_other_files(client, course):
-    store, assignment, _ = course
+def packed(text: str) -> bytes:
     blob = io.BytesIO()
     with zipfile.ZipFile(blob, "w") as archive:
-        archive.writestr("代码/main.c", "int main(void) { return 0; }\n")
-    form = {"assignment_id": assignment, "actor": "T1"}
-    created = client.post(
-        "/api/v1/batches",
-        data=form,
-        files=[("files", ("第一组.zip", blob.getvalue(), "application/zip"))],
+        archive.writestr("代码/main.c", text)
+    return blob.getvalue()
+
+
+def send(client, *archives):
+    return client.post(
+        "/api/v1/homework/upload",
+        data={"actor": "T1"},
+        files=[("files", (name, blob, "application/zip")) for name, blob in archives],
     )
-    assert created.status_code == 200 and created.json()["submission_count"] == 1
+
+
+def test_upload_appends_to_one_list_and_rejects_other_files(client, course):
+    store, assignment, _ = course
+    assert client.get("/api/v1/homework").json() == {"batch": None, "ready": True}
+    first, second = packed("int main(void) { return 0; }\n"), packed("int main(void) {}\n")
+    created = send(client, ("第一组.zip", first)).json()
+    assert created["batch"]["submission_count"] == 1
+    assert [o["outcome"] for o in created["outcomes"]] == ["added"]
     assert not any((store.root / "uploads").iterdir())
+    again = send(client, ("第一组.zip", first), ("第二组.zip", second)).json()
+    assert [o["outcome"] for o in again["outcomes"]] == ["duplicate", "added"]
+    assert again["batch"]["id"] == created["batch"]["id"]
+    assert [s["label"] for s in again["batch"]["submissions"]] == ["第一组", "第二组"]
     rejected = client.post(
-        "/api/v1/batches",
-        data=form,
+        "/api/v1/homework/upload",
+        data={"actor": "T1"},
         files=[("files", ("x.exe", b"MZ", "application/octet-stream"))],
     )
     assert rejected.status_code == 409
-    assert len(client.get("/api/v1/batches").json()) == 1
+    assert len(store.list("batch")) == 1
     assert client.post("/api/v1/assignments/validate").json()["valid"] is True
     assert (
         client.post("/api/v1/assignments/freeze", json={"actor": "T1"}).json()["id"] == assignment
     )
+
+
+def test_delete_erases_a_submission_and_reupload_starts_over(client, course):
+    store, _, _ = course
+    first, second = packed("int main(void) { return 0; }\n"), packed("int main(void) {}\n")
+    view = send(client, ("第一组.zip", first), ("第二组.zip", second)).json()
+    batch = view["batch"]["id"]
+    gone, kept = (s["id"] for s in view["batch"]["submissions"])
+    job = client.post(f"/api/v1/batches/{batch}/run", json={"offline": True, "actor": "T1"}).json()
+    assert finish(client, job)["state"] == "done"
+    client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"})
+    record = store.get("submission", gone)["data"]
+    runs = [row["id"] for row in store.list("run_attempt", gone)]
+    assert store.list("stage_run", gone) and (store.root / "extracted" / gone).is_dir()
+
+    assert client.post(f"/api/v1/submissions/{gone}/delete", json={}).status_code == 422
+    after = client.post(f"/api/v1/submissions/{gone}/delete", json={"actor": "T1"}).json()
+    assert [s["id"] for s in after["batch"]["submissions"]] == [kept]
+    assert after["batch"]["exports"] == []
+    assert client.get(f"/api/v1/submissions/{gone}").status_code == 404
+    assert (
+        client.post(f"/api/v1/submissions/{gone}/delete", json={"actor": "T1"}).status_code == 404
+    )
+    for table in ("stage_run", "artifact", "identity_map", "rubric_score", "audit_event"):
+        assert store.list(table, gone) == []
+    assert not (store.root / "extracted" / gone).exists()
+    assert not (store.root / record["original"]).exists()
+    assert not any((store.root / "runs" / run).exists() for run in runs)
+    assert not list((store.root / "exports" / "drafts").glob(f"{gone}.*"))
+    assert (store.root / "extracted" / kept).is_dir()
+    assert store.list("stage_run", kept)
+    deleted = [a for a in store.list("audit_event") if a["data"]["action"] == "submission.delete"]
+    assert deleted[0]["data"]["before"]["archive_hash"] == record["archive_hash"]
+
+    again = send(client, ("第一组.zip", first)).json()
+    assert [o["outcome"] for o in again["outcomes"]] == ["added"]
+    fresh = again["batch"]["submissions"][-1]
+    assert fresh["id"] != gone and fresh["status"] == "IMPORTED" and fresh["tests"] == {}
+    aliases = [row["data"]["group_alias"] for row in store.list("submission")]
+    assert len(set(aliases)) == 2
+
+
+def test_only_the_latest_batch_survives_a_restart(course, tmp_path):
+    store, _, _ = course
+    _, old, _, _ = synthetic(tmp_path, course, "cli")
+    batch, kept, _, _ = synthetic(tmp_path, course, "menu")
+    create_app(store, ACCOUNT, tmp_path / "configs")
+    assert [row["id"] for row in store.list("batch")] == [batch]
+    assert [row["id"] for row in store.list("submission")] == [kept]
+    assert not (store.root / "extracted" / old).exists()
 
 
 def test_wrong_password_is_rejected_then_throttled_and_logout_ends_session(client):
