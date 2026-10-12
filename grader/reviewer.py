@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 from grader.domain import Score
-from grader.scoring import total
+from grader.scoring import provisional, total
 from grader.store import Store
 
 
@@ -64,18 +64,21 @@ def approve(store: Store, submission: str, actor: str):
         raise ValueError("reviewer name is required")
     record = store.get("submission", submission)["data"]
     scores = get_scores(store, submission)
-    if (
-        not scores
-        or total(scores) is None
-        or any(s.review_status == "NEEDS_REVIEW" and s.teacher_score is None for s in scores)
-    ):
-        raise ValueError("unresolved items require teacher scores before approval")
+    if not scores:
+        raise ValueError("nothing to approve before grading")
+    # Open items no longer block approval; they are recorded with it so the gap stays visible.
+    waiting = [
+        s.id for s in scores if s.review_status == "NEEDS_REVIEW" and s.teacher_score is None
+    ]
     before = record["status"]
     contributions = {
         r["data"]["student_alias"]: r["data"]
         for r in store.list("student_contribution", submission)
     }
-    if any(not 0 <= total(scores) + c["teacher_adjustment"] <= 100 for c in contributions.values()):
+    if any(
+        not 0 <= provisional(scores) + c["teacher_adjustment"] <= 100
+        for c in contributions.values()
+    ):
         raise ValueError("personal final score outside 0..100")
     record.update(status="APPROVED", reviewer=actor, proposed_total=total(scores))
     store.transition(
@@ -84,7 +87,8 @@ def approve(store: Store, submission: str, actor: str):
         record,
         "review.approve",
         actor,
-        "teacher approval",
+        "teacher approval"
+        + (f" with {len(waiting)} item(s) not reviewed: {', '.join(waiting)}" if waiting else ""),
         before,
         "APPROVED",
     )

@@ -16,16 +16,16 @@ import {
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
-import { type BatchSummary, get, type Overview, session } from "../lib/api";
+import { type BatchSummary, get, login, logout, type Overview, session } from "../lib/api";
 import { shortId, submissionStatus } from "../lib/format";
 import type { Theme } from "./charts";
 import { Button, Dialog, ease, ErrorNote, Field, Input, Pill, Tip } from "./ui";
 
 const NAV = [
   { to: "/", label: "总览", icon: LayoutDashboard, end: true },
-  { to: "/batches", label: "批次", icon: Boxes, match: ["/batches", "/submissions"] },
-  { to: "/assignments", label: "作业配置", icon: ClipboardList },
-  { to: "/system", label: "系统", icon: Activity },
+  { to: "/batches", label: "作业批次", icon: Boxes, match: ["/batches", "/submissions"] },
+  { to: "/assignments", label: "评分标准", icon: ClipboardList },
+  { to: "/system", label: "系统状态", icon: Activity },
 ];
 
 function Logo() {
@@ -44,7 +44,7 @@ function Logo() {
       </div>
       <div className="leading-tight">
         <div className="text-[13px] font-semibold tracking-tight">GraderAgent</div>
-        <div className="text-[11px] text-ink-3">C 综合实践批改</div>
+        <div className="text-[11px] text-ink-3">C 语言作业批改助手</div>
       </div>
     </div>
   );
@@ -63,11 +63,6 @@ export function Shell({
 }) {
   const location = useLocation();
   const [palette, setPalette] = useState(false);
-  const info = useQuery({
-    queryKey: ["session"],
-    queryFn: () => get<{ workspace: string }>("/session"),
-    staleTime: Infinity,
-  });
   const overview = useQuery({
     queryKey: ["overview"],
     queryFn: () => get<Overview>("/overview"),
@@ -141,7 +136,7 @@ export function Shell({
             <div className="mb-1 flex items-center gap-1.5 font-medium text-ink-2">
               <ShieldCheck size={13} /> 辅助评分
             </div>
-            所有分数均为建议值，正式成绩须经教师批准。数据仅保存在本机工作区。
+            系统给出的分数均为建议，正式成绩以教师确认为准。数据只保存在本机。
           </div>
           <div className="flex items-center gap-2 px-1">
             <div className="grid size-7 place-items-center rounded-full bg-surface-3 text-ink-2">
@@ -149,17 +144,12 @@ export function Shell({
             </div>
             <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate text-xs font-medium">{session.actor}</div>
-              <div className="truncate text-[11px] text-ink-3">
-                工作区 {info.data?.workspace ?? "…"}
-              </div>
+              <div className="truncate text-[11px] text-ink-3">已登录</div>
             </div>
-            <Tip label="退出并清除令牌">
+            <Tip label="退出登录">
               <button
                 aria-label="退出"
-                onClick={() => {
-                  session.clear();
-                  onSignOut();
-                }}
+                onClick={() => logout().then(onSignOut)}
                 className="grid size-7 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink"
               >
                 <LogOut size={14} />
@@ -181,7 +171,7 @@ export function Shell({
             className="flex h-8 w-[300px] items-center gap-2 rounded-lg border border-line bg-surface-1 px-2.5 text-[13px] text-ink-3 transition-colors hover:border-line-strong"
           >
             <Search size={14} />
-            <span className="flex-1 text-left">跳转到批次、提交或页面</span>
+            <span className="flex-1 text-left">搜索小组、批次或页面</span>
             <kbd className="rounded border border-line bg-surface-2 px-1.5 font-mono text-[10px]">
               Ctrl K
             </kbd>
@@ -228,14 +218,14 @@ function Palette({
       ...(batches.data ?? []).map((b) => ({
         key: b.id,
         label: `批次 ${shortId(b.id)}`,
-        hint: `${b.submission_count} 份提交`,
+        hint: `${b.submission_count} 份作业`,
         to: `/batches/${b.id}`,
         extra: null as ReactNode,
       })),
       ...(overview?.matrix ?? []).map((s) => ({
         key: s.id,
-        label: `提交 ${s.group_alias}`,
-        hint: "复核工作台",
+        label: `小组 ${s.group_alias}`,
+        hint: "查看与评分",
         to: `/submissions/${s.id}`,
         extra: (
           <Pill tone={submissionStatus[s.status].tone}>{submissionStatus[s.status].label}</Pill>
@@ -262,7 +252,7 @@ function Palette({
     <Dialog open={open} onOpenChange={onOpenChange} title="快速跳转" width={520}>
       <Input
         autoFocus
-        placeholder="输入小组代号、批次编号或页面名称"
+        placeholder="输入小组编号、批次编号或页面名称"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -303,22 +293,18 @@ function Palette({
   );
 }
 
-/** 首次进入：填写操作者代号（写入审计），必要时粘贴访问令牌。 */
 export function Gate({ onReady }: { onReady: () => void }) {
-  const [token, setToken] = useState(session.token);
-  const [actor, setActor] = useState(session.actor);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const hadToken = Boolean(session.token);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    session.token = token.trim();
     try {
-      await get("/session");
-      session.actor = actor.trim();
+      await login(username.trim(), password);
       onReady();
     } catch (e) {
       setError(e);
@@ -338,41 +324,23 @@ export function Gate({ onReady }: { onReady: () => void }) {
         className="card relative w-full max-w-[400px] p-7"
       >
         <Logo />
-        <h1 className="mt-7 text-xl font-semibold tracking-tight">进入批改管理端</h1>
-        <p className="mt-1.5 text-[13px] text-ink-3">
-          操作者代号会写入每一次改分、批准与导出的审计记录。
-        </p>
+        <h1 className="mt-7 text-xl font-semibold tracking-tight">登录</h1>
+        <p className="mt-1.5 text-[13px] text-ink-3">登录后可导入作业、查看批改结果并确认成绩。</p>
         <div className="mt-6 space-y-4">
-          {!hadToken && (
-            <Field label="访问令牌" hint="见 grader serve 启动输出">
-              <Input
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder="粘贴一次性访问令牌"
-                autoComplete="off"
-                spellCheck={false}
-                className="font-mono"
-              />
-            </Field>
-          )}
-          <Field label="操作者代号" hint="建议使用教师代号而非实名">
+          <Field label="账号">
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus />
+          </Field>
+          <Field label="密码">
             <Input
-              value={actor}
-              onChange={(e) => setActor(e.target.value)}
-              placeholder="例如 T01"
-              maxLength={64}
-              autoFocus
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
             />
           </Field>
           {error != null && <ErrorNote error={error} />}
-          <Button
-            variant="primary"
-            type="submit"
-            loading={busy}
-            disabled={!token.trim() || !actor.trim()}
-            className="w-full"
-          >
-            进入
+          <Button variant="primary" type="submit" loading={busy} disabled={!username.trim() || !password} className="w-full">
+            登录
           </Button>
         </div>
       </motion.form>

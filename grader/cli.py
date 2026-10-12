@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
-import secrets
+import os
 from pathlib import Path
 
 import typer
+from dotenv import dotenv_values
 
 from grader.config import freeze, frozen, init_config, load_config
 from grader.exporter import export_batch, report
@@ -204,7 +205,6 @@ def serve(
     port: int = 8000,
     config: Path = typer.Option(Path("configs/course"), help="校验与冻结使用的配置目录"),
     web: Path = typer.Option(Path("web/dist"), help="前端构建产物目录"),
-    token: str | None = typer.Option(None, help="固定访问令牌，仅用于本地开发"),
 ):
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise typer.BadParameter("管理端只监听本机地址")
@@ -212,13 +212,18 @@ def serve(
 
     from grader.api import create_app
 
-    token = token or secrets.token_urlsafe(24)
-    typer.echo(f"管理端：http://{host}:{port}/#token={token}", err=True)
+    values = {**dotenv_values(".env"), **os.environ}
+    account = (values.get("ADMIN") or "", values.get("PASSWORD") or "")
+    if not all(account):
+        raise typer.BadParameter("请先在 .env 中设置管理端登录账号 ADMIN 与 PASSWORD")
+    typer.echo(f"管理端：http://{host}:{port}/", err=True)
     if not (web / "index.html").exists():
         typer.echo(
             f"未找到前端构建产物 {web}，仅提供 /api（在 web/ 下执行 npm run build）", err=True
         )
-    uvicorn.run(create_app(ctx.obj, token, config, web), host=host, port=port, log_level="warning")
+    uvicorn.run(
+        create_app(ctx.obj, account, config, web), host=host, port=port, log_level="warning"
+    )
 
 
 if __name__ == "__main__":

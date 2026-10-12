@@ -4,7 +4,7 @@ import { ClipboardCheck, ClipboardList, Lock } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
 import { EChart, ThemeContext, tooltipStyle, useTokens } from "../components/charts";
 import {
-  Button, Card, Empty, ErrorNote, Notice, Page, PageHeader, Pill, Skeleton, Stagger, Tag, useToast,
+  Button, Card, Empty, ErrorNote, Page, PageHeader, Pill, Skeleton, Stagger, Tag, useToast,
 } from "../components/ui";
 import { type AssignmentDetail, type AssignmentSummary, get, post, type Rubric } from "../lib/api";
 import { fmtTime } from "../lib/format";
@@ -15,12 +15,28 @@ const CATEGORY_COLORS = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"],
 };
 
-const sourceLabel = { tests: "教师测试", finding: "材料审查", teacher_only: "仅教师填写" } as const;
+const sourceLabel = { tests: "运行测试", finding: "材料评阅", teacher_only: "教师填写" } as const;
+const capabilityLabel: Record<string, string> = {
+  load_dataset: "读取数据文件",
+  validate: "检查数据是否合法",
+  load_model: "加载模型",
+  train: "训练模型",
+  predict_batch: "批量预测",
+  predict_without_model: "未加载模型时预测",
+  save_model: "保存模型",
+  quit: "退出程序",
+};
+const optionalLabel: Record<string, string> = {
+  independent_training: "独立训练模型",
+  metrics: "准确率与召回率",
+  confusion_matrix: "混淆矩阵",
+  threshold_analysis: "阈值分析",
+};
 const expectedLabel: Record<string, string> = {
-  count: "样本计数",
-  reject: "拒绝或跳过非法输入",
-  model_unavailable: "提示模型未加载",
-  roundtrip: "保存重载后预测一致",
+  count: "正确读出样本数量",
+  reject: "识别并拒绝错误数据",
+  model_unavailable: "提示尚未加载模型",
+  roundtrip: "保存再加载后预测结果一致",
 };
 
 export function Assignments() {
@@ -38,8 +54,8 @@ export function Assignments() {
     mutationFn: () => post<{ valid: boolean; error?: string; version?: string; tests?: number }>("/assignments/validate"),
     onSuccess: (result) =>
       result.valid
-        ? toast("ok", `配置有效：版本 ${result.version}，${result.tests} 条测试`)
-        : toast("error", `配置无效：${result.error}`),
+        ? toast("ok", `检查通过：共 ${result.tests} 项测试，可以启用`)
+        : toast("error", `评分标准文件有问题：${result.error}`),
     onError: (e) => toast("error", e.message),
   });
   const freeze = useMutation({
@@ -48,7 +64,7 @@ export function Assignments() {
       queryClient.invalidateQueries({ queryKey: ["assignments"] });
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       setSelected(frozen.id);
-      toast("ok", `已冻结 ${frozen.version}`);
+      toast("ok", "评分标准已启用");
     },
     onError: (e) => toast("error", e.message),
   });
@@ -56,16 +72,16 @@ export function Assignments() {
   return (
     <Page>
       <PageHeader
-        eyebrow="作业配置"
-        title="Rubric 与测试套件"
-        description="配置冻结后带版本与哈希，批次内不可更改。修改规则需提升版本号后重新冻结。"
+        eyebrow="评分标准"
+        title="评分标准与测试项目"
+        description="这里是批改所依据的分值构成和测试项目。启用后，用它创建的批次不会再受后续修改的影响。"
         actions={
           <>
             <Button icon={<ClipboardCheck size={15} />} loading={validate.isPending} onClick={() => validate.mutate()}>
-              校验配置目录
+              检查评分标准
             </Button>
             <Button variant="primary" icon={<Lock size={15} />} loading={freeze.isPending} onClick={() => freeze.mutate()}>
-              冻结当前配置
+              启用评分标准
             </Button>
           </>
         }
@@ -73,8 +89,8 @@ export function Assignments() {
       {list.error && <ErrorNote error={list.error} />}
       {list.data?.length === 0 && (
         <Card rise={false}>
-          <Empty icon={<ClipboardList size={20} />} title="还没有冻结的配置">
-            点击“冻结当前配置”，把服务端配置目录中的 Rubric、测试套件与策略固化为一个版本。
+          <Empty icon={<ClipboardList size={20} />} title="还没有启用评分标准">
+            点击“启用评分标准”，之后就可以创建批次、导入学生作业了。
           </Empty>
         </Card>
       )}
@@ -89,8 +105,7 @@ export function Assignments() {
                 item.id === current ? "border-accent bg-accent-soft" : "border-line bg-surface-1 hover:border-line-strong",
               )}
             >
-              <span className="font-mono font-medium">{item.version}</span>
-              <span className="ml-2 text-ink-3">{fmtTime(item.created_at)}</span>
+              <span className="font-medium">{fmtTime(item.created_at)} 启用</span>
             </button>
           ))}
         </div>
@@ -155,32 +170,19 @@ function Detail({ data }: { data: AssignmentDetail }) {
 
   return (
     <Stagger className="grid grid-cols-12 gap-4">
-      <div className="col-span-12 space-y-3">
-        {data.rubric.draft && (
-          <Notice>
-            Rubric 子项拆分仍是<b className="text-ink">草稿</b>，尚待教师书面确认；五大类权重 25 / 25 / 20 / 20 / 10 由任务书规定，不可更改。
-          </Notice>
-        )}
-        {data.asset_provenance === "synthetic_development" && (
-          <Notice>
-            测试数据与参考模型是本项目生成的<b className="text-ink">合成开发资产</b>，不是教师金标准，据此得出的结果不能作为正式评分依据。
-          </Notice>
-        )}
-      </div>
-
-      <Card className="col-span-5" title={data.title} hint={`版本 ${data.version} · ${fmtTime(data.created_at)} 冻结 · ${data.batch_count} 个批次在用`}>
+      <Card className="col-span-5" title="分值构成" hint={`${fmtTime(data.created_at)} 启用 · ${data.batch_count} 个批次正在使用`}>
         <div className="px-3 pb-3 pt-1">
-          <EChart option={option} height={380} label="Rubric 分值结构：内圈为五大类，中圈为子项，外圈为评分准则" />
+          <EChart option={option} height={380} label="分值构成：内圈为五个部分，中圈为评分项，外圈为评分方式" />
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line px-5 py-3 text-[11px] text-ink-3">
-          <span>外圈深浅：</span>
-          <span>深 · 教师测试</span>
-          <span>中 · 材料审查</span>
-          <span>浅 · 仅教师填写</span>
+          <span>外圈颜色深浅表示评分方式：</span>
+          <span>深 · 运行测试</span>
+          <span>中 · 材料评阅</span>
+          <span>浅 · 教师填写</span>
         </div>
       </Card>
 
-      <Card className="col-span-7" title="评分结构" hint={`Rubric ${data.rubric.version} · 档位 ${Object.entries(data.rubric.levels).map(([k, v]) => `${k} ×${v}`).join("  ")}`}>
+      <Card className="col-span-7" title="评分项明细" hint="满分 100 分。材料评阅按完成程度给分：完整得满分，基本完整 75%，部分完成 40%，未见不得分。">
         <div className="max-h-[440px] overflow-y-auto px-5 pb-4 pt-3">
           <RubricTable rubric={data.rubric} colors={colors} focus={focus} onFocus={setFocus} />
         </div>
@@ -188,18 +190,18 @@ function Detail({ data }: { data: AssignmentDetail }) {
 
       <Card
         className="col-span-8"
-        title="教师测试套件"
-        hint={`${data.suite.version} · 概率绝对容差 ${data.suite.probability_abs} · 非法行策略 ${data.suite.invalid_rows_policy === "reject_or_skip" ? "拒绝整文件或跳过并提示均可" : "必须拒绝整文件"}`}
+        title="测试项目"
+        hint={`系统会自动运行这些测试。遇到错误数据时，${data.suite.invalid_rows_policy === "reject_or_skip" ? "整个文件拒绝，或跳过错误行并给出提示，都算正确" : "程序必须拒绝整个文件"}。`}
       >
         <div className="px-5 pb-4 pt-3">
           <table className="w-full text-[13px]">
             <thead>
               <tr className="text-left text-[11px] text-ink-3">
-                <th className="pb-2 font-normal">用例</th>
-                <th className="pb-2 font-normal">情形</th>
-                <th className="pb-2 font-normal">所需能力</th>
-                <th className="pb-2 font-normal">期望</th>
-                <th className="pb-2 font-normal">层级</th>
+                <th className="pb-2 font-normal">编号</th>
+                <th className="pb-2 font-normal">测试内容</th>
+                <th className="pb-2 font-normal">用到的功能</th>
+                <th className="pb-2 font-normal">合格要求</th>
+                <th className="pb-2 font-normal">类型</th>
               </tr>
             </thead>
             <tbody>
@@ -207,10 +209,10 @@ function Detail({ data }: { data: AssignmentDetail }) {
                 <tr key={c.id} className="border-t border-line">
                   <td className="num py-2 font-mono text-xs">{c.id}</td>
                   <td className="py-2">{c.title}</td>
-                  <td className="py-2 font-mono text-xs text-ink-2">{c.capability}</td>
+                  <td className="py-2 text-ink-2">{capabilityLabel[c.capability] ?? c.capability}</td>
                   <td className="py-2 text-ink-2">{expectedLabel[c.expected] ?? c.expected}</td>
                   <td className="py-2">
-                    <Pill tone={c.tier === "core" ? "accent" : "idle"}>{c.tier === "core" ? "必做" : c.tier === "extended" ? "扩展，不扣基础分" : "基础补充"}</Pill>
+                    <Pill tone={c.tier === "core" ? "accent" : "idle"}>{c.tier === "core" ? "必做" : c.tier === "extended" ? "选做，不扣分" : "补充"}</Pill>
                   </td>
                 </tr>
               ))}
@@ -218,25 +220,23 @@ function Detail({ data }: { data: AssignmentDetail }) {
           </table>
           {data.rubric.optional_records.length > 0 && (
             <p className="mt-3 text-xs text-ink-3">
-              选做内容只单独记录，不作为扣分项：{data.rubric.optional_records.join("、")}。
+              选做内容（{data.rubric.optional_records.map((r) => optionalLabel[r] ?? r).join("、")}）只单独记录，没做也不扣分。
             </p>
           )}
         </div>
       </Card>
 
-      <Card className="col-span-4" title="安全策略与限额" hint={`策略 ${data.policy_version}`}>
+      <Card className="col-span-4" title="运行限制" hint="防止学生程序占用过多资源或长时间不结束。">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 pb-5 pt-4 text-xs">
           {[
-            ["单次墙钟时限", `${data.policy.limits.wall_seconds} s`],
-            ["CPU 时限", `${data.policy.limits.cpu_seconds} s`],
+            ["每次运行最长", `${data.policy.limits.wall_seconds} 秒`],
+            ["计算时间上限", `${data.policy.limits.cpu_seconds} 秒`],
             ["内存上限", `${data.policy.limits.memory_mb} MB`],
             ["输出上限", `${Math.round(data.policy.limits.output_bytes / 1024)} KB`],
-            ["编译时限", `${data.policy.compile_seconds} s`],
-            ["压缩包上限", `${data.policy.max_archive_mb} MB`],
-            ["解压后上限", `${data.policy.max_extracted_mb} MB`],
-            ["最大压缩比", `${data.policy.max_ratio} : 1`],
-            ["文件数上限", String(data.policy.max_files)],
-            ["LLM 重试", `${data.policy.llm_attempts} 次`],
+            ["编译最长", `${data.policy.compile_seconds} 秒`],
+            ["压缩包大小上限", `${data.policy.max_archive_mb} MB`],
+            ["解压后大小上限", `${data.policy.max_extracted_mb} MB`],
+            ["文件数量上限", `${data.policy.max_files} 个`],
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="text-ink-3">{label}</dt>
@@ -244,12 +244,8 @@ function Detail({ data }: { data: AssignmentDetail }) {
             </div>
           ))}
         </dl>
-        <div className="border-t border-line px-5 py-3">
-          <div className="mb-1.5 text-[11px] text-ink-3">冻结哈希</div>
-          <code className="block truncate font-mono text-[11px] text-ink-2" title={data.config_hash}>{data.config_hash}</code>
-          <div className="mt-2 flex flex-wrap gap-1">
-            {Object.keys(data.assets).map((name) => <Tag key={name} mono>{name}</Tag>)}
-          </div>
+        <div className="border-t border-line px-5 py-3 text-xs text-ink-3">
+          测试使用 {Object.keys(data.assets).length} 个数据文件，启用后内容已锁定，不会被改动。
         </div>
       </Card>
     </Stagger>

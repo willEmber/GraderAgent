@@ -32,8 +32,8 @@ export function Overview() {
     <Page>
       <PageHeader
         eyebrow="总览"
-        title="批改进度一览"
-        description="建议分由程序按冻结 Rubric 汇总；未决项不会被折算成 0 分，正式成绩以教师批准为准。"
+        title="批改进度"
+        description="分数由系统按评分标准自动汇总；证据不足的项目不会按 0 分计算，正式成绩以教师确认为准。"
         actions={
           <Link to="/batches">
             <Button variant="primary" icon={<Boxes size={15} />}>查看批次</Button>
@@ -45,39 +45,39 @@ export function Overview() {
         <Card rise={false}>
           <Empty
             icon={<FileStack size={20} />}
-            title="工作区里还没有提交"
+            title="还没有导入任何作业"
             action={
               <Link to={data.counts.assignments ? "/batches" : "/assignments"}>
                 <Button variant="primary" icon={<ArrowRight size={15} />}>
-                  {data.counts.assignments ? "新建批次并导入" : "先冻结作业配置"}
+                  {data.counts.assignments ? "导入学生作业" : "先设置评分标准"}
                 </Button>
               </Link>
             }
           >
-            先在“作业配置”冻结 Rubric 与测试套件，再到“批次”上传学生提交的 ZIP。
+            先在“评分标准”页启用评分标准，再到“作业批次”上传学生提交的压缩包。
           </Empty>
         </Card>
       ) : (
         <Stagger className="grid grid-cols-12 gap-4">
           <Card className="col-span-3">
             <Stat
-              label="提交总数"
+              label="作业总数"
               value={<CountUp value={data.counts.submissions} />}
-              sub={`${data.counts.batches} 个批次 · ${data.counts.assignments} 份冻结配置`}
+              sub={`分布在 ${data.counts.batches} 个批次中`}
               icon={<FileStack size={16} />}
             />
           </Card>
           <Card className="col-span-3">
             <Stat
-              label="待教师复核"
+              label="待教师处理"
               value={<CountUp value={status("NEEDS_REVIEW") + status("READY_FOR_REVIEW")} />}
-              sub={`其中 ${status("READY_FOR_REVIEW")} 份各子项已齐备`}
+              sub={`其中 ${status("READY_FOR_REVIEW")} 份只差确认`}
               icon={<Hourglass size={16} />}
             />
           </Card>
           <Card className="col-span-3">
             <Stat
-              label="已批准"
+              label="已确认成绩"
               value={<CountUp value={status("APPROVED") + status("EXPORTED")} />}
               sub={`已导出 ${status("EXPORTED")} 份`}
               icon={<CheckCircle2 size={16} />}
@@ -88,15 +88,15 @@ export function Overview() {
               label="平均总分"
               value={
                 data.average_total === null ? (
-                  <span className="text-ink-3">未决</span>
+                  <span className="text-ink-3">待定</span>
                 ) : (
                   <CountUp value={data.average_total} digits={1} />
                 )
               }
               sub={
                 data.resolved_count
-                  ? `仅统计总分已确定的 ${data.resolved_count} 份`
-                  : "尚无总分已确定的提交"
+                  ? `只统计总分已确定的 ${data.resolved_count} 份`
+                  : "还没有总分已确定的作业"
               }
               icon={<Gauge size={16} />}
             />
@@ -104,21 +104,21 @@ export function Overview() {
 
           <Card
             className="col-span-8"
-            title="教师独立测试矩阵"
-            hint="每格是一次教师复跑的结果；学生自报的通过记录不计入此处。"
+            title="测试结果一览"
+            hint="每一格是系统独立运行一项测试的结果，学生自己声称的“通过”不计入。"
             actions={<TestLegend />}
           >
             <div className="px-5 pb-5 pt-4">
               {data.matrix.length ? (
                 <TestMatrix cases={data.test_cases} rows={data.matrix} />
               ) : (
-                <Empty title="还没有执行过测试">运行批次后，这里按提交列出 CORE 用例结果。</Empty>
+                <Empty title="还没有测试结果">开始批改后，这里会列出每份作业的测试结果。</Empty>
               )}
             </div>
           </Card>
 
           <div className="col-span-4 flex flex-col gap-4">
-            <Card title="提交状态">
+            <Card title="作业状态">
               <div className="px-5 pb-5 pt-4">
                 <StackedBar
                   segments={(Object.keys(submissionStatus) as SubmissionStatus[]).map((key) => ({
@@ -130,9 +130,9 @@ export function Overview() {
                 />
               </div>
             </Card>
-            <Card title="异常标记" hint="标记说明发生了什么，并不等同于学生失败。" className="flex-1">
+            <Card title="需要留意的情况" hint="这些提示说明处理中遇到了什么，并不都代表学生做错了。" className="flex-1">
               <div className="space-y-3 px-5 pb-5 pt-4">
-                {flags.length === 0 && <div className="text-[13px] text-ink-3">没有异常标记。</div>}
+                {flags.length === 0 && <div className="text-[13px] text-ink-3">一切正常。</div>}
                 {flags.map(([flag, count]) => {
                   const info = flagOf(flag);
                   return (
@@ -151,12 +151,12 @@ export function Overview() {
 
           <Card
             className="col-span-4"
-            title="五大类平均得分率"
-            hint="只统计该大类全部子项已确定的提交。"
+            title="各部分平均得分率"
+            hint="只统计该部分分数已全部确定的作业。"
           >
             <div className="space-y-4 px-5 pb-5 pt-4">
               {data.category_rates.length === 0 && (
-                <div className="text-[13px] text-ink-3">尚无大类分数完全确定的提交。</div>
+                <div className="text-[13px] text-ink-3">还没有分数完全确定的作业。</div>
               )}
               {data.category_rates.map((category) => (
                 <div key={category.id}>
@@ -173,7 +173,7 @@ export function Overview() {
             </div>
           </Card>
 
-          <Card className="col-span-3" title="测试结果分布" hint="全部提交的 CORE 用例合计。">
+          <Card className="col-span-3" title="测试结果分布" hint="全部作业的测试结果合计。">
             <div className="px-5 pb-5 pt-4">
               <StackedBar
                 segments={(Object.keys(testStatus) as TestStatus[]).map((key) => ({
@@ -186,7 +186,7 @@ export function Overview() {
             </div>
           </Card>
 
-          <Card className="col-span-5" title="近期操作" hint="导入、改分、批准与导出都会留下审计记录。">
+          <Card className="col-span-5" title="近期操作" hint="导入、改分、确认与导出都会留下记录。">
             <div className="max-h-[280px] overflow-y-auto px-5 pb-4 pt-3">
               <AuditList events={data.recent_audit.slice(0, 12)} />
             </div>

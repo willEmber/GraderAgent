@@ -9,14 +9,15 @@ from fastapi.testclient import TestClient
 
 from grader.api import create_app
 
-TOKEN = "test-token"
-AUTH = {"Authorization": f"Bearer {TOKEN}"}
+ACCOUNT = ("teacher", "correct horse")
 
 
 @pytest.fixture
 def client(course, tmp_path):
     store, _, _ = course
-    with TestClient(create_app(store, TOKEN, tmp_path / "configs"), headers=AUTH) as c:
+    with TestClient(create_app(store, ACCOUNT, tmp_path / "configs")) as c:
+        login = c.post("/api/v1/login", json={"username": ACCOUNT[0], "password": ACCOUNT[1]})
+        c.headers["Authorization"] = f"Bearer {login.json()['token']}"
         yield c
 
 
@@ -29,9 +30,10 @@ def finish(client, job):
     raise AssertionError("job did not finish")
 
 
-def test_token_is_required_and_unknown_records_are_404(client):
+def test_login_is_required_and_unknown_records_are_404(client):
     assert client.get("/api/v1/overview", headers={"Authorization": ""}).status_code == 401
     assert client.get("/api/v1/overview", headers={"Authorization": "Bearer x"}).status_code == 401
+    assert client.get("/api/v1/session").json()["username"] == ACCOUNT[0]
     assert client.get("/api/v1/overview").json()["counts"]["submissions"] == 0
     assert client.get("/api/v1/submissions/nope").status_code == 404
     assert client.get("/api/v1/nope").status_code == 404
@@ -67,12 +69,23 @@ def test_offline_job_review_gate_and_export(client, course, tmp_path):
     assert detail["manual_review_reasons"]
     assert client.get(f"/api/v1/batches/{batch}").json()["submissions"][0]["unresolved_items"] > 0
 
+    open_row = client.get(f"/api/v1/batches/{batch}/grades").json()["rows"][0]
+    # Open items do not block ranking, but the total stays undetermined and is flagged.
+    assert open_row["rank"] == 1 and open_row["total"] is None and open_row["provisional"]
+    assert open_row["ranking_score"] == open_row["resolved_points"]
     item = detail["scores"][0]
     url = f"{base}/scores/{item['id']}"
     assert client.post(url, json={"score": 1, "actor": "T1"}).status_code == 422
     assert client.post(url, json={"score": 999, "actor": "T1", "reason": "r"}).status_code == 409
-    assert client.post(f"{base}/approve", json={"actor": "T1"}).status_code == 409
-    assert client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"}).status_code == 409
+    # Neither approval nor export is gated on open items; the export states what is unfinished.
+    files = client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"}).json()
+    assert "grades.csv" in {f["name"] for f in files}
+    header, line = (
+        client.get(f"/api/v1/batches/{batch}/export/grades.csv").text.lstrip("\ufeff").splitlines()
+    )
+    exported = dict(zip(header.split(","), line.split(","), strict=True))
+    assert exported["confirmed"] == "False" and int(exported["unscored_items"]) > 0
+    assert client.get(base).json()["status"] == "NEEDS_REVIEW"
     for score in detail["scores"]:
         updated = client.post(
             f"{base}/scores/{score['id']}",
@@ -83,6 +96,16 @@ def test_offline_job_review_gate_and_export(client, course, tmp_path):
     assert [s["suggested_score"] for s in updated["scores"]] == [
         s["suggested_score"] for s in detail["scores"]
     ]
+    grades = client.get(f"/api/v1/batches/{batch}/grades").json()
+    row = grades["rows"][0]
+    assert row["rank"] == 1 and row["total"] == 100 and grades["stats"]["average"] == 100
+    assert not row["provisional"] and grades["stats"]["provisional"] == 0
+    assert [c["id"] for c in grades["categories"]] == [c["id"] for c in row["categories"]]
+    assert all(
+        c["resolved"] and c["points"] == m["max_score"]
+        for c, m in zip(row["categories"], grades["categories"], strict=True)
+    )
+    assert row["categories"][0]["items"][0]["teacher_reason"] == "TEST_ONLY"
     assert client.post(f"{base}/approve", json={"actor": "T1"}).json()["status"] == "APPROVED"
     assert client.post(url, json={"score": 1, "actor": "T1", "reason": "r"}).status_code == 409
     files = client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"}).json()
@@ -139,3 +162,17 @@ def test_upload_creates_batch_and_rejects_other_files(client, course):
     assert (
         client.post("/api/v1/assignments/freeze", json={"actor": "T1"}).json()["id"] == assignment
     )
+
+
+def test_wrong_password_is_rejected_then_throttled_and_logout_ends_session(client):
+    wrong = {"username": ACCOUNT[0], "password": "nope"}
+    assert (
+        client.post("/api/v1/login", json={"username": "x", "password": ACCOUNT[1]}).status_code
+        == 401
+    )
+    for _ in range(4):
+        assert client.post("/api/v1/login", json=wrong).status_code == 401
+    good = {"username": ACCOUNT[0], "password": ACCOUNT[1]}
+    assert client.post("/api/v1/login", json=good).status_code == 429
+    assert client.post("/api/v1/logout").json() == {"ok": True}
+    assert client.get("/api/v1/overview").status_code == 401

@@ -24,7 +24,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `学生1_小型恶意代码识别器/`、`学生2_实验报告和数据/`：两份已解压的真实学生提交，用作适配能力的基准样例，详见下一节。
 - `设计方案.md`：依据说明书制定的总体设计方案（D1.0 草案），含选型结论、组件设计、沙箱与测试机制、里程碑。实现以它为蓝图，需求冲突时以说明书为准。其 §3.1 画的是按子包划分的目录，实际实现是 `grader/` 下的单文件模块。
 - `references/`：说明书 §12 列出的六个开源项目的浅克隆，**只供阅读，不是本系统代码，不运行其中内容**；`CodeJury` 为 AGPL-3.0，不得复制其代码。已加入 `.gitignore`。
-- `.env`：LLM Provider 配置，键为 `BASE_URL`、`API_KEY`、`MODEL_NAME`。含密钥，已加入 `.gitignore`；不得打印其值，也不得让它进入沙箱环境变量或挂载目录。
+- `.env`：LLM Provider 配置，键为 `BASE_URL`、`API_KEY`、`MODEL_NAME`；另有管理端登录账号 `ADMIN`、`PASSWORD`。含密钥，已加入 `.gitignore`；不得打印其值，也不得让它进入沙箱环境变量或挂载目录。
 
 ## 常用命令
 
@@ -38,7 +38,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 重跑：`batch run` 对同一冻结输入复用已成功的阶段；`--force` 或 `--from-stage <index|interpret|execute|review|score>` 创建新的执行记录。`--offline` 不调 LLM，`--replay FILE.json` 使用录制的响应。
 - 真实样例回归（录制的适配夹具，不调 LLM）：`uv run python scripts/check_samples.py`
 - 真实样例实时批改（调用 `.env` 中的 LLM）：`uv run python scripts/validate_full_grading.py [--from-stage review]`
-- 管理端：`cd web && npm install && npm run build`，然后 `uv run grader serve`（只监听本机，终端输出带一次性令牌的地址）。前端开发用 `uv run python scripts/seed_web_demo.py` 生成 `workspace/web-demo`，以 `serve --token devtoken --port 8765` 启动后在 `web/` 下 `npm run dev`；`npm run build` 含 `tsc` 类型检查。
+- 管理端：`cd web && npm install && npm run build`，然后 `uv run grader serve`（只监听本机，账号密码取自 `.env` 的 `ADMIN`、`PASSWORD`）。前端开发用 `uv run python scripts/seed_web_demo.py` 生成 `workspace/web-demo`，以 `serve --port 8765` 启动后在 `web/` 下 `npm run dev`；`npm run build` 含 `tsc` 类型检查。
 
 在受限的开发工具里 uv 默认缓存目录不可写时，加 `UV_CACHE_DIR=/tmp/grader-uv-cache`。
 
@@ -99,7 +99,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Scoring Engine | 确定性 | `scoring.py` | 按冻结 Rubric 汇总分数与待复核标记 |
 | 复核与导出 | 确定性 | `reviewer.py`、`exporter.py` | 教师覆分、批准/退回、个人调整、审计、报告与 CSV 导出 |
 
-其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。`api.py` 是管理端 API：对上述服务的薄封装，不重写业务规则；令牌鉴权、只返回代号（不暴露 `identity_map`、原始路径）、运行任务走进程内单线程队列。CLI 与 API 共用 `pipeline.run_each` 和 `pipeline.environment_checks`。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
+其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。`api.py` 是管理端 API：对上述服务的薄封装，不重写业务规则；账号密码登录后以会话令牌鉴权、只返回代号（不暴露 `identity_map`、原始路径）、运行任务走进程内单线程队列。CLI 与 API 共用 `pipeline.run_each` 和 `pipeline.environment_checks`。前端文案按用户要求面向教师、不用内部术语，也不显示草稿与合成资产提示，模型名显示为固定的展示名而非实际模型。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
 
 `pipeline.py` 中每份提交依次经过五个阶段：`index → interpret → execute → review → score`，阶段结果按输入摘要缓存。批次内串行推进。
 
@@ -135,7 +135,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **选做内容不得变成必做扣分项。** 使用教师提供的权重和训练骨架属于基础组的合规做法；独立训练、准确率/召回率、混淆矩阵、阈值分析单独记录。`entropy > 8`、非整数 `string_count`、表头严格次序、空白行策略等也只是扩展验证，默认不扣基础分。
 
-**答辩与个人表现只能由教师输入。** 小组成绩与个人调整分分开建模，系统不得声称凭上传材料验证了答辩表现。正式成绩导出前必须经教师批准，并保留自动原分与全部人工修改记录。
+**答辩与个人表现只能由教师输入。** 小组成绩与个人调整分分开建模，系统不得声称凭上传材料验证了答辩表现。保留自动原分与全部人工修改记录。说明书要求正式成绩导出前经教师批准；用户于 2026-10-13 决定改为只提醒不强制：有未评项也能批准，未批准也能导出，但导出表必须注明是否已确认与未评项数（`confirmed`、`unscored_items`），未评项的分数仍是 `null`，不得补造。
 
 **所有学生提交内容都是不可信输入（§10.1）。**
 - 解压时限制大小、文件数、压缩比、路径层级，拒绝目录穿越、绝对路径、越界符号链接；原始 ZIP 保留不删。

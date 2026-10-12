@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from grader.domain import Score
-from grader.scoring import total
+from grader.scoring import provisional
 from grader.store import Store
 
 
@@ -112,21 +112,9 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
     submission_ids = store.get("batch", batch)["data"]["submission_ids"]
     if not submission_ids:
         raise ValueError("cannot export an empty batch")
-    pending = [
-        id
-        for id in submission_ids
-        if store.get("submission", id)["data"]["status"] not in {"APPROVED", "EXPORTED"}
-    ]
-    if pending:
-        raise ValueError("export requires approval: " + ", ".join(pending))
+    # Export is not gated on approval: each row states whether it was confirmed and how many
+    # items are still unscored, so an unfinished grade cannot pass for a final one.
     reports = [report(store, id) for id in submission_ids]
-    for data in reports:
-        group = total([Score.model_validate(s) for s in data["scores"]])
-        latest = {p["student_alias"]: p for p in data["personal_adjustments"]}
-        if group is None or any(
-            not 0 <= group + p["teacher_adjustment"] <= 100 for p in latest.values()
-        ):
-            raise ValueError("unresolved or out-of-range final score")
     directory = store.root / "exports" / batch
     directory.mkdir(exist_ok=True)
     for data in reports:
@@ -142,7 +130,7 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
                 + "</pre>"
             )
     if format in {"all", "csv"}:
-        items = [s["id"] for s in reports[0]["scores"]]
+        items = next(([s["id"] for s in r["scores"]] for r in reports if r["scores"]), [])
         with (directory / "grades.csv").open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(
@@ -154,18 +142,24 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
                     "personal_adjustment",
                     "final_score",
                     "reviewer",
+                    "confirmed",
+                    "unscored_items",
                     "rubric_draft",
                 ]
             )
             for data in reports:
                 scores = [Score.model_validate(s) for s in data["scores"]]
+                by_id = {s.id: s for s in scores}
+                unscored = sum(
+                    s.teacher_score is None and s.suggested_score is None for s in scores
+                )
                 adjustments = {p["student_alias"]: p for p in data["personal_adjustments"]}
                 for personal in list(adjustments.values()) or [
                     {"student_alias": "", "teacher_adjustment": 0}
                 ]:
-                    group = total(scores)
-                    adjusted = group + personal["teacher_adjustment"]
-                    if not 0 <= adjusted <= 100:
+                    group = provisional(scores) if scores else None
+                    adjusted = None if group is None else group + personal["teacher_adjustment"]
+                    if adjusted is not None and not 0 <= adjusted <= 100:
                         raise ValueError("personal final score outside 0..100")
                     reviewer = data["reviewer"] or ""
                     if reviewer.startswith(("=", "+", "-", "@", "\t", "\r")):
@@ -175,20 +169,26 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
                             data["group_alias"],
                             personal["student_alias"],
                             *(
-                                s.teacher_score
-                                if s.teacher_score is not None
-                                else s.suggested_score
-                                for s in scores
+                                ""
+                                if id not in by_id
+                                else by_id[id].teacher_score
+                                if by_id[id].teacher_score is not None
+                                else by_id[id].suggested_score
+                                for id in items
                             ),
                             group,
                             personal["teacher_adjustment"],
                             adjusted,
                             reviewer,
+                            data["status"] in {"APPROVED", "EXPORTED"},
+                            unscored if scores else "",
                             data["draft"],
                         ]
                     )
     for id in submission_ids:
         record = store.get("submission", id)["data"]
+        if record["status"] not in {"APPROVED", "EXPORTED"}:
+            continue
         record["status"] = "EXPORTED"
         store.transition(
             "submission",

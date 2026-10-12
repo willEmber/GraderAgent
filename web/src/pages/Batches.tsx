@@ -6,7 +6,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { StackedBar } from "../components/charts";
 import {
-  Button, Card, Dialog, Empty, ErrorNote, Field, Notice, Page, PageHeader, Skeleton, Stagger, Tag, useToast,
+  Button, Card, Dialog, Empty, ErrorNote, Field, Notice, Page, PageHeader, Skeleton, Stagger, useToast,
 } from "../components/ui";
 import {
   type AssignmentSummary, type BatchDetail, type BatchSummary, get, type SubmissionStatus, upload,
@@ -24,9 +24,9 @@ export function Batches() {
   return (
     <Page>
       <PageHeader
-        eyebrow="批次"
-        title="批改批次"
-        description="一个批次绑定一份冻结的作业配置。导入是幂等的：同一份原包不会重复建档。"
+        eyebrow="作业批次"
+        title="作业批次"
+        description="一个批次是一起导入、一起批改的一组作业。同一个压缩包重复上传不会重复建档。"
         actions={
           <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
             新建批次
@@ -50,7 +50,7 @@ export function Batches() {
               </Button>
             }
           >
-            上传学生提交的 ZIP 即可创建第一个批次。原包会原样归档并记录 SHA-256。
+            上传学生提交的压缩包即可创建第一个批次，原始文件会原样保存。
           </Empty>
         </Card>
       )}
@@ -72,11 +72,11 @@ export function Batches() {
                 <div className="mt-5 flex items-end gap-6">
                   <div>
                     <div className="num text-[28px] font-semibold leading-none">{batch.submission_count}</div>
-                    <div className="mt-1.5 text-xs text-ink-3">份提交</div>
+                    <div className="mt-1.5 text-xs text-ink-3">份作业</div>
                   </div>
                   <div>
                     <div className="num text-[28px] font-semibold leading-none">
-                      {batch.average_total === null ? <span className="text-ink-3">未决</span> : fmtScore(batch.average_total, 1)}
+                      {batch.average_total === null ? <span className="text-ink-3">待定</span> : fmtScore(batch.average_total, 1)}
                     </div>
                     <div className="mt-1.5 text-xs text-ink-3">
                       平均总分{batch.resolved_count ? `（${batch.resolved_count} 份已定）` : ""}
@@ -103,7 +103,7 @@ export function Batches() {
                       <span className="size-1.5 animate-pulse rounded-full bg-accent" /> 运行中
                     </span>
                   ) : batch.import_errors.length ? (
-                    <span>{batch.import_errors.length} 个输入被拒绝</span>
+                    <span>{batch.import_errors.length} 个文件未能导入</span>
                   ) : null}
                 </div>
               </Link>
@@ -133,7 +133,7 @@ function CreateBatch({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
 
   const add = (list: FileList | File[]) => {
     const zips = Array.from(list).filter((f) => f.name.toLowerCase().endsWith(".zip"));
-    if (zips.length < Array.from(list).length) toast("error", "只接受 ZIP 压缩包，其余文件已忽略");
+    if (zips.length < Array.from(list).length) toast("error", "只能上传 ZIP 压缩包，其他文件已忽略");
     setFiles((current) => [
       ...current,
       ...zips.filter((f) => !current.some((c) => c.name === f.name && c.size === f.size)),
@@ -152,8 +152,8 @@ function CreateBatch({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       toast(
         "ok",
-        `已导入 ${batch.submission_count} 份提交` +
-          (batch.import_errors.length ? `，${batch.import_errors.length} 个输入被拒绝` : ""),
+        `已导入 ${batch.submission_count} 份作业` +
+          (batch.import_errors.length ? `，${batch.import_errors.length} 个文件未能导入` : ""),
       );
       setFiles([]);
       onOpenChange(false);
@@ -172,14 +172,14 @@ function CreateBatch({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
       open={open}
       onOpenChange={onOpenChange}
       title="新建批次"
-      description="每个 ZIP 是一个小组的提交。压缩包会先做安全检查，其中的脚本与可执行文件不会被运行。"
+      description="每个压缩包对应一个小组的作业。系统会先做安全检查，压缩包里自带的脚本和程序不会被运行。"
       width={560}
     >
       <div className="space-y-5">
-        <Field label="作业配置" hint="批次内评分规则不可更改">
+        <Field label="评分标准" hint="批次创建后不可更换">
           {assignments.data?.length === 0 ? (
             <Notice>
-              还没有冻结的作业配置。请先到 <Link to="/assignments" className="underline">作业配置</Link> 页面冻结。
+              还没有可用的评分标准。请先到 <Link to="/assignments" className="underline">评分标准</Link> 页面启用。
             </Notice>
           ) : (
             <div className="space-y-1.5">
@@ -194,10 +194,9 @@ function CreateBatch({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
                   )}
                 >
                   <span className="min-w-0">
-                    <span className="block truncate text-[13px] font-medium">{item.title}</span>
+                    <span className="block truncate text-[13px] font-medium">{item.title.replace(/[（(]开发资产[)）]/, "")}</span>
                     <span className="font-mono text-[11px] text-ink-3">{item.version}</span>
                   </span>
-                  {item.draft && <Tag>Rubric 草稿</Tag>}
                 </button>
               ))}
             </div>
@@ -223,8 +222,8 @@ function CreateBatch({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
           <motion.div animate={{ y: over ? -4 : 0 }} className="text-ink-3">
             <UploadCloud size={26} strokeWidth={1.5} />
           </motion.div>
-          <div className="mt-2 text-[13px] font-medium">拖入 ZIP，或点击选择</div>
-          <div className="mt-0.5 text-xs text-ink-3">可一次选择多个小组的提交</div>
+          <div className="mt-2 text-[13px] font-medium">把压缩包拖到这里，或点击选择</div>
+          <div className="mt-0.5 text-xs text-ink-3">可以一次选择多个小组的作业</div>
           <input
             ref={input}
             type="file"

@@ -8,7 +8,23 @@ import { Empty, ErrorNote, Notice, Pill, Segmented, Skeleton, Tag } from "../../
 import {
   type AdapterPlan, type ArtifactBody, type ArtifactMeta, type AuditEvent, type Evidence, get, type PlanAction, type StageRun, type SubmissionDetail,
 } from "../../lib/api";
-import { fmtTime, roleLabel, stageLabel, strengthInfo } from "../../lib/format";
+import { flagOf, fmtTime, modelLabel, roleLabel, stageLabel, strengthInfo } from "../../lib/format";
+
+const capabilityLabel: Record<string, string> = {
+  load_dataset: "读取数据文件",
+  validate: "检查数据是否合法",
+  load_model: "加载模型",
+  train: "训练模型",
+  predict_batch: "批量预测",
+  predict_without_model: "未加载模型时预测",
+  save_model: "保存模型",
+  quit: "退出程序",
+};
+const extractorLabel: Record<string, string> = {
+  sample_count: "样本数量",
+  probabilities: "预测概率",
+  labels: "预测类别",
+};
 import { CitationChip, EvidenceChip, useWorkbenchNav } from "./shared";
 
 /* ---------- 证据 ---------- */
@@ -30,7 +46,7 @@ export function EvidenceTab({ data }: { data: SubmissionDetail }) {
     data.scores.forEach((s) => s.evidence_refs.forEach((ref) => map.set(ref, [...(map.get(ref) ?? []), s.title])));
     return map;
   }, [data.scores]);
-  // 自报材料单独补入列表，强度固定为 asserted。
+  // 学生自述的材料单独补入列表，可靠程度固定为“学生自述”。
   const all: Evidence[] = useMemo(
     () => [
       ...data.evidence,
@@ -65,23 +81,23 @@ export function EvidenceTab({ data }: { data: SubmissionDetail }) {
           onChange={setFilter}
           options={[
             { id: "all", label: `全部 ${all.length}` },
-            { id: "direct", label: `直接 ${counts("direct")}` },
-            { id: "indirect", label: `间接 ${counts("indirect")}` },
-            { id: "asserted", label: `自述 ${counts("asserted")}` },
+            { id: "direct", label: `可靠 ${counts("direct")}` },
+            { id: "indirect", label: `参考 ${counts("indirect")}` },
+            { id: "asserted", label: `学生自述 ${counts("asserted")}` },
           ]}
         />
       </div>
       <div className="mt-3 border-t border-line">
-        {rows.length === 0 && <Empty title="没有这一强度的证据" />}
+        {rows.length === 0 && <Empty title="没有这一类依据" />}
         {rows.map((evidence) => (
-          <div key={evidence.id} className="grid grid-cols-[72px_1fr_220px] items-start gap-4 border-b border-line px-5 py-3 last:border-b-0">
+          <div key={evidence.id} className="grid grid-cols-[84px_1fr_220px] items-start gap-4 border-b border-line px-5 py-3 last:border-b-0">
             <span className="flex items-center gap-1.5 pt-0.5 text-xs">
               <span className={clsx("size-2.5 rounded-[3px]", strengthMark[evidence.strength])} />
               {strengthInfo[evidence.strength]?.label ?? evidence.strength}
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <Tag>{roleLabel[evidence.kind] ?? (evidence.kind === "run" ? "运行记录" : evidence.kind === "teacher_input" ? "教师输入" : evidence.kind)}</Tag>
+                <Tag>{roleLabel[evidence.kind] ?? (evidence.kind === "run" ? "运行记录" : evidence.kind === "teacher_input" ? "测试数据" : evidence.kind)}</Tag>
                 <EvidenceChip evidence={evidence} tests={runTests} />
               </div>
               {evidence.content_excerpt && (
@@ -91,7 +107,7 @@ export function EvidenceTab({ data }: { data: SubmissionDetail }) {
               )}
             </div>
             <div className="text-right text-[11px] text-ink-3">
-              {used.get(evidence.id)?.length ? `用于：${[...new Set(used.get(evidence.id))].join("、")}` : "未被评分项引用"}
+              {used.get(evidence.id)?.length ? `用于：${[...new Set(used.get(evidence.id))].join("、")}` : "未用于评分"}
             </div>
           </div>
         ))}
@@ -139,7 +155,7 @@ export function MaterialsTab({ data }: { data: SubmissionDetail }) {
   if (list.error) return <ErrorNote error={list.error} />;
   if (!list.data) return <Skeleton className="h-96" />;
   if (list.data.length === 0)
-    return <div className="card"><Empty icon={<FileText size={20} />} title="尚未索引材料">运行批改后，这里按代号列出提交中的全部文件。</Empty></div>;
+    return <div className="card"><Empty icon={<FileText size={20} />} title="还没有整理材料">开始批改后，这里会列出作业里的全部文件。</Empty></div>;
 
   return (
     <div className="grid grid-cols-[280px_1fr] gap-4">
@@ -159,7 +175,7 @@ export function MaterialsTab({ data }: { data: SubmissionDetail }) {
                 <div className="truncate text-[13px]" title={artifact.path}>{artifact.path.split("/").pop()}</div>
                 <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
                   <span>{artifact.alias}</span>
-                  <span className="num">{artifact.lines ? `${artifact.lines} 行` : "未抽取文本"}</span>
+                  <span className="num">{artifact.lines ? `${artifact.lines} 行` : "无文字内容"}</span>
                 </div>
               </button>
             ))}
@@ -173,13 +189,12 @@ export function MaterialsTab({ data }: { data: SubmissionDetail }) {
             <h2 className="font-mono text-[13px] font-semibold">{meta.alias}</h2>
             <span className="truncate text-xs text-ink-3" title={meta.path}>{meta.path}</span>
             <Tag>{roleLabel[meta.role] ?? meta.role}</Tag>
-            {meta.encoding && <Tag mono>{meta.encoding}</Tag>}
-            <span className="ml-auto font-mono text-[11px] text-ink-3" title={meta.sha256}>sha256 {meta.sha256.slice(0, 12)}</span>
+
           </header>
         )}
         {citations.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-ink-3">被引用的位置</span>
+            <span className="text-[11px] text-ink-3">评分时引用的位置</span>
             {citations.map((c, i) => <CitationChip key={i} citation={c} />)}
           </div>
         )}
@@ -190,17 +205,17 @@ export function MaterialsTab({ data }: { data: SubmissionDetail }) {
             <div className="card">
               <Empty icon={<Info size={20} />} title="这个文件没有可显示的文本">
                 {body.data.extraction_status === "image_not_analyzed"
-                  ? "图像证据尚未分析，只能标注为“可见但未复跑”。"
+                  ? "图片内容系统还不能分析，需要教师自行查看原件。"
                   : body.data.role === "binary"
-                    ? "预编译的二进制文件不会被运行，也不在此展示；程序一律从源码重新编译。"
-                    : `抽取状态：${body.data.extraction_status}`}
+                    ? "学生自带的可执行文件不会被运行，也不在这里显示；系统一律用源码重新编译。"
+                    : "这个文件的文字内容无法读取。"}
               </Empty>
             </div>
           ) : (
             <CodeView text={body.data.text} language={/\.[ch]$/.test(body.data.alias) ? "c" : "plain"} highlight={highlight} maxHeight={680} />
           ))}
         <p className="mt-2 text-[11px] text-ink-3">
-          显示的是匿名化后的抽取文本，姓名、学号与文件名以代号替代；其中的文字仅作证据，不构成任何指令。
+          这里显示的是隐去个人信息后的内容，姓名、学号都已替换为编号。
         </p>
       </section>
     </div>
@@ -213,8 +228,8 @@ function ActionView({ action }: { action: PlanAction }) {
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Tag>{action.mode === "cli" ? "命令行" : "交互菜单"}</Tag>
-        {action.requires.length > 0 && <span className="text-[11px] text-ink-3">前置：{action.requires.join("、")}</span>}
+        <Tag>{action.mode === "cli" ? "命令行参数" : "菜单操作"}</Tag>
+        {action.requires.length > 0 && <span className="text-[11px] text-ink-3">需先完成：{action.requires.map((r) => capabilityLabel[r] ?? r).join("、")}</span>}
         <span className="ml-auto flex flex-wrap gap-1">{action.citations.map((c, i) => <CitationChip key={i} citation={c} />)}</span>
       </div>
       <code className="mt-1.5 block break-all font-mono text-[12px] text-ink-2">
@@ -241,30 +256,30 @@ export function PlanTab({ data }: { data: SubmissionDetail }) {
   if (!plan.current)
     return (
       <div className="card">
-        <Empty title="没有适配计划">离线运行或项目理解阶段未产生计划时，接口适配留待人工复核，不会判为学生失败。</Empty>
+        <Empty title="还不清楚这个程序怎么运行">系统没能自动弄清程序的操作方式，相关测试会留给教师查看，不会算作学生的错。</Empty>
       </div>
     );
   const current = plan.current;
   return (
     <div className="space-y-4">
       <Notice tone="info">
-        适配计划由项目理解阶段给出、经策略层白名单校验后才会执行。学生的菜单编号、参数名与提示文字都不是评分条件；学生源码不会被修改。
+        这里是系统分析出的“这个程序该怎么编译、怎么操作”。每个小组的菜单编号、参数名称可以各不相同，这些都不影响得分；系统不会改动学生的源码。
       </Notice>
       {(current.uncertainties.length > 0 || Object.keys(current.unsupported).length > 0) && (
         <div className="card p-5">
-          <h2 className="text-[13px] font-semibold">不确定与未支持项</h2>
+          <h2 className="text-[13px] font-semibold">系统拿不准的地方</h2>
           <ul className="mt-2 space-y-1.5 text-[13px] text-ink-2">
-            {current.uncertainties.map((u, i) => <li key={i} className="flex gap-2"><Pill tone="warn">不确定</Pill>{u}</li>)}
+            {current.uncertainties.map((u, i) => <li key={i} className="flex gap-2"><Pill tone="warn">拿不准</Pill>{u}</li>)}
             {Object.entries(current.unsupported).map(([k, v]) => <li key={k} className="flex gap-2"><Pill tone="idle">{k}</Pill>{v}</li>)}
           </ul>
         </div>
       )}
       <div className="grid grid-cols-12 gap-4">
         <div className="card col-span-5 self-start p-5">
-          <h2 className="text-[13px] font-semibold">构建目标</h2>
-          <p className="mt-0.5 text-xs text-ink-3">只用白名单内的结构化 GCC 参数；Makefile 与脚本不执行。</p>
+          <h2 className="text-[13px] font-semibold">编译方式</h2>
+          <p className="mt-0.5 text-xs text-ink-3">系统用固定、安全的方式编译源码，不会运行学生自带的编译脚本。</p>
           <div className="mt-3 space-y-2">
-            {current.targets.length === 0 && <div className="text-[13px] text-ink-3">未找到可构建入口。</div>}
+            {current.targets.length === 0 && <div className="text-[13px] text-ink-3">没有找到可以编译的主程序。</div>}
             {current.targets.map((target) => (
               <div key={target.id} className="rounded-lg border border-line bg-surface-2 px-3 py-2">
                 <code className="block break-all font-mono text-[12px]">
@@ -274,11 +289,11 @@ export function PlanTab({ data }: { data: SubmissionDetail }) {
               </div>
             ))}
           </div>
-          <h2 className="mt-5 text-[13px] font-semibold">输出提取器</h2>
+          <h2 className="mt-5 text-[13px] font-semibold">如何读取程序输出</h2>
           <div className="mt-2 space-y-1.5">
             {Object.entries(current.extractors).map(([name, extractor]) => (
               <div key={name} className="flex items-baseline justify-between gap-3 text-xs">
-                <span className="text-ink-2">{name}</span>
+                <span className="text-ink-2">{extractorLabel[name] ?? name}</span>
                 <code className="truncate font-mono text-[11px] text-ink-3">
                   {extractor.kind === "regex" ? `/${extractor.pattern}/` : `csv ${extractor.path}[${extractor.column}]`}
                 </code>
@@ -287,13 +302,13 @@ export function PlanTab({ data }: { data: SubmissionDetail }) {
           </div>
         </div>
         <div className="card col-span-7 p-5">
-          <h2 className="text-[13px] font-semibold">能力与操作路径</h2>
-          <p className="mt-0.5 text-xs text-ink-3">只有通过合法输入正向校准的能力，才会用于判定通过或未通过。</p>
+          <h2 className="text-[13px] font-semibold">各项功能的操作方法</h2>
+          <p className="mt-0.5 text-xs text-ink-3">每种操作方法都先用标准数据试过、确认可行，才会用来测试。</p>
           <div className="mt-3 space-y-4">
-            {Object.keys(current.capabilities).length === 0 && <div className="text-[13px] text-ink-3">没有可用的操作路径。</div>}
+            {Object.keys(current.capabilities).length === 0 && <div className="text-[13px] text-ink-3">没有找到可用的操作方法。</div>}
             {Object.entries(current.capabilities).map(([capability, actions]) => (
               <div key={capability}>
-                <div className="mb-1.5 font-mono text-xs text-ink-2">{capability}</div>
+                <div className="mb-1.5 text-xs font-medium text-ink-2">{capabilityLabel[capability] ?? capability}</div>
                 <div className="space-y-1.5">{actions.map((a, i) => <ActionView key={i} action={a} />)}</div>
               </div>
             ))}
@@ -313,11 +328,11 @@ export function HistoryTab({ data }: { data: SubmissionDetail }) {
   return (
     <div className="grid grid-cols-12 gap-4">
       <div className="card col-span-6 self-start p-5">
-        <h2 className="text-[13px] font-semibold">阶段执行记录</h2>
-        <p className="mt-0.5 text-xs text-ink-3">执行记录只追加不修改；重跑会产生新的一次记录。</p>
+        <h2 className="text-[13px] font-semibold">批改过程</h2>
+        <p className="mt-0.5 text-xs text-ink-3">每次处理都会留下记录；重新批改会新增记录，不会覆盖旧的。</p>
         {stages.error && <div className="mt-3"><ErrorNote error={stages.error} /></div>}
         {!stages.data && !stages.error && <Skeleton className="mt-3 h-40" />}
-        {stages.data?.length === 0 && <div className="mt-4 text-[13px] text-ink-3">尚未运行。</div>}
+        {stages.data?.length === 0 && <div className="mt-4 text-[13px] text-ink-3">还没有批改。</div>}
         <ol className="mt-3 space-y-1.5">
           {stages.data?.map((run) => {
             const ms = new Date(run.ended).getTime() - new Date(run.started).getTime();
@@ -328,9 +343,8 @@ export function HistoryTab({ data }: { data: SubmissionDetail }) {
                   {run.outcome === "complete" ? "完成" : run.outcome === "retryable" ? "可重试" : "出错"}
                 </Pill>
                 <span className="min-w-0 truncate text-ink-3">
-                  第 {run.attempt} 次{run.model ? ` · ${run.model}` : ""}
-                  {run.error_code ? ` · ${run.error_code}` : ""}
-                  {run.flags.length ? ` · ${run.flags.join(", ")}` : ""}
+                  第 {run.attempt} 次{modelLabel(run.model) ? ` · ${modelLabel(run.model)}` : ""}
+                  {run.flags.length ? ` · ${run.flags.map((f) => flagOf(f).label).join("、")}` : ""}
                 </span>
                 <span className="num text-right text-ink-3" title={fmtTime(run.started)}>
                   {ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`}
@@ -341,8 +355,8 @@ export function HistoryTab({ data }: { data: SubmissionDetail }) {
         </ol>
       </div>
       <div className="card col-span-6 self-start p-5">
-        <h2 className="text-[13px] font-semibold">审计时间线</h2>
-        <p className="mt-0.5 text-xs text-ink-3">每次改分、批准、退回都记录操作者、原因与前后值。</p>
+        <h2 className="text-[13px] font-semibold">操作记录</h2>
+        <p className="mt-0.5 text-xs text-ink-3">每次改分、确认、撤销都会记下是谁、为什么，以及修改前后的分数。</p>
         {audit.error && <div className="mt-3"><ErrorNote error={audit.error} /></div>}
         <div className="mt-2">{audit.data ? <AuditList events={audit.data} detail /> : <Skeleton className="h-40" />}</div>
       </div>

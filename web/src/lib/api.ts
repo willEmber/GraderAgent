@@ -1,4 +1,4 @@
-// 管理端 API 客户端。令牌与操作者代号只保存在 sessionStorage，关闭标签页即失效。
+// 管理端 API 客户端。登录凭据换来的会话令牌只保存在 sessionStorage，关闭标签页即失效。
 
 export type TestStatus = "PASS" | "FAIL" | "REVIEW" | "NOT_RUN" | "INFRA_ERROR";
 export type SubmissionStatus =
@@ -112,6 +112,41 @@ export interface BatchDetail extends BatchSummary {
   draft: boolean;
   asset_provenance: string;
   exports: ExportFile[];
+}
+
+export interface GradeItem {
+  id: string;
+  title: string;
+  max_score: number;
+  score: number | null;
+  suggested_score: number | null;
+  teacher_score: number | null;
+  resolved_points: number;
+  teacher_reason: string | null;
+  teacher_only: boolean;
+  tests: { id: string; title: string; status: TestStatus }[];
+  findings: { level: Finding["level"]; rationale: string }[];
+}
+
+export interface GradeRow {
+  id: string;
+  provisional: boolean;
+  ranking_score: number | null;
+  group_alias: string;
+  status: SubmissionStatus;
+  flags: string[];
+  total: number | null;
+  rank: number | null;
+  resolved_points: number;
+  unresolved_items: number;
+  graded: boolean;
+  categories: { id: string; points: number; resolved: boolean; items: GradeItem[] }[];
+}
+
+export interface GradeSheet {
+  categories: { id: string; title: string; max_score: number }[];
+  rows: GradeRow[];
+  stats: { provisional: number; ranked: number; highest: number | null; lowest: number | null; average: number | null };
 }
 
 export interface Score {
@@ -348,13 +383,23 @@ export const session = {
   },
 };
 
-// 启动链接把令牌放在 URL 片段里：片段不会发给服务器，也不会进访问日志。
-export function adoptTokenFromUrl() {
-  const match = /(?:^#|&)token=([^&]+)/.exec(window.location.hash);
-  if (match) {
-    session.token = decodeURIComponent(match[1]);
-    history.replaceState(null, "", window.location.pathname + window.location.search);
-  }
+// 登录成功后，账号名同时作为写入操作记录的操作者。
+export async function login(username: string, password: string) {
+  const response = await fetch("/api/v1/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok)
+    throw new ApiError(response.status, typeof body.detail === "string" ? body.detail : "登录失败");
+  session.token = body.token;
+  session.actor = body.username;
+}
+
+export async function logout() {
+  await post("/logout").catch(() => {});
+  session.clear();
 }
 
 export class ApiError extends Error {
@@ -368,6 +413,12 @@ export class ApiError extends Error {
 
 export const UNAUTHORIZED = "grader:unauthorized";
 
+export const CALM = "这一步暂时没有完成，请稍后再试一次。";
+
+/** 把任意异常变成可以直接给教师看的一句话，不带代码、英文报错或堆栈。 */
+export const calm = (error: unknown) =>
+  error instanceof ApiError || (error instanceof Error && /[\u4e00-\u9fff]/.test(error.message)) ? (error as Error).message : typeof error === "string" ? error : CALM;
+
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`/api/v1${path}`, {
     ...init,
@@ -375,15 +426,14 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   });
   if (response.status === 401) {
     window.dispatchEvent(new Event(UNAUTHORIZED));
-    throw new ApiError(401, "访问令牌无效或已过期");
+    throw new ApiError(401, "登录已失效，请重新登录");
   }
   if (!response.ok) {
-    let message = `请求失败（${response.status}）`;
+    // 只把写给教师看的中文提示原样带出；程序内部的报错文字一律换成平实的说法。
+    let message = CALM;
     try {
       const body = await response.json();
-      if (typeof body.detail === "string") message = body.detail;
-      else if (Array.isArray(body.detail))
-        message = body.detail.map((d: { msg: string }) => d.msg).join("；");
+      if (typeof body.detail === "string" && /[\u4e00-\u9fff]/.test(body.detail)) message = body.detail;
     } catch {
       /* 非 JSON 响应保留默认提示 */
     }
@@ -396,7 +446,7 @@ export async function get<T>(path: string): Promise<T> {
   return (await request(path)).json();
 }
 
-// 所有写操作都带上操作者代号，后端据此写审计记录。
+// 所有写操作都带上当前账号，后端据此写操作记录。
 export async function post<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
   const response = await request(path, {
     method: "POST",

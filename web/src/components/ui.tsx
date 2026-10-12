@@ -13,6 +13,7 @@ import {
   type ReactNode,
   type TextareaHTMLAttributes,
 } from "react";
+import { calm } from "../lib/api";
 import { type Tone, toneVar } from "../lib/format";
 
 export const ease = [0.16, 1, 0.3, 1] as const;
@@ -248,9 +249,9 @@ export function Empty({
 
 export function ErrorNote({ error }: { error: unknown }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-[13px]">
-      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-bad" />
-      <span>{error instanceof Error ? error.message : String(error)}</span>
+    <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-ink-2">
+      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-ink-3" />
+      <span>{calm(error)}</span>
     </div>
   );
 }
@@ -474,9 +475,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             >
               <span
                 className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full text-white"
-                style={{ background: toast.kind === "ok" ? "var(--good)" : "var(--bad)" }}
+                style={{ background: toast.kind === "ok" ? "var(--good)" : "var(--ink-3)" }}
               >
-                {toast.kind === "ok" ? <Check size={11} strokeWidth={3} /> : <X size={11} strokeWidth={3} />}
+                {toast.kind === "ok" ? <Check size={11} strokeWidth={3} /> : <span className="text-[10px] font-bold leading-none">i</span>}
               </span>
               <span>{toast.text}</span>
             </motion.div>

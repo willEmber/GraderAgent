@@ -15,48 +15,48 @@ export const toneVar: Record<Tone, string> = {
 
 export const submissionStatus: Record<SubmissionStatus, { label: string; tone: Tone }> = {
   IMPORTED: { label: "已导入", tone: "idle" },
-  NEEDS_REVIEW: { label: "待复核", tone: "warn" },
-  READY_FOR_REVIEW: { label: "可确认", tone: "info" },
-  APPROVED: { label: "已批准", tone: "good" },
+  NEEDS_REVIEW: { label: "待评阅", tone: "warn" },
+  READY_FOR_REVIEW: { label: "待确认", tone: "info" },
+  APPROVED: { label: "已确认", tone: "good" },
   EXPORTED: { label: "已导出", tone: "accent" },
 };
 
 export const testStatus: Record<TestStatus, { label: string; tone: Tone; hint: string }> = {
-  PASS: { label: "通过", tone: "good", hint: "教师独立复跑通过" },
-  FAIL: { label: "未通过", tone: "bad", hint: "实际执行且明确不满足" },
-  REVIEW: { label: "待复核", tone: "warn", hint: "适配或证据不足，转人工" },
-  NOT_RUN: { label: "未运行", tone: "idle", hint: "上游阶段未完成，不计为失败" },
-  INFRA_ERROR: { label: "平台故障", tone: "infra", hint: "平台问题，不计为学生失败" },
+  PASS: { label: "通过", tone: "good", hint: "系统独立运行，结果符合要求" },
+  FAIL: { label: "未通过", tone: "bad", hint: "程序已运行，结果明确不符合要求" },
+  REVIEW: { label: "需查看", tone: "warn", hint: "系统无法可靠判断，需教师查看" },
+  NOT_RUN: { label: "未运行", tone: "idle", hint: "前面的步骤没有完成，不算作失败" },
+  INFRA_ERROR: { label: "系统故障", tone: "infra", hint: "系统自身的问题，不算学生的错" },
 };
 
-// 标记只描述“发生了什么”，并注明归因；除构建失败外都不是学生失败。
+// 提示只描述“发生了什么”，并说明是谁的问题；除编译失败外都不算学生的错。
 export const flagInfo: Record<string, { label: string; tone: Tone; note: string }> = {
-  UNSAFE_ARCHIVE: { label: "压缩包不安全", tone: "bad", note: "原包被拒绝解压，未执行" },
-  MISSING_SOURCE: { label: "未找到源码", tone: "warn", note: "找不到文件不等于未完成" },
-  BUILD_FAILED: { label: "编译失败", tone: "serious", note: "文档类子项仍独立评分" },
-  ADAPTER_BLOCKED: { label: "适配受阻", tone: "warn", note: "批改器未找到可靠操作方式，非学生失败" },
-  INFRA_ERROR: { label: "平台故障", tone: "infra", note: "沙箱或平台问题，非学生失败" },
-  LLM_ERROR: { label: "模型服务异常", tone: "infra", note: "LLM 调用失败，非学生失败" },
-  LLM_DISABLED: { label: "离线运行", tone: "idle", note: "未调用 LLM，接口与文档判断留待复核" },
-  PLATFORM_DEPENDENCY: { label: "平台依赖", tone: "infra", note: "依赖 Windows API，不自动扣分" },
-  SUSPECTED_INJECTION: { label: "疑似提示词注入", tone: "bad", note: "材料中含指令性文字，仅作证据文本" },
-  PIPELINE_ERROR: { label: "流水线异常", tone: "infra", note: "批改器内部错误，非学生失败" },
+  UNSAFE_ARCHIVE: { label: "压缩包不安全", tone: "bad", note: "压缩包没有通过安全检查，未解压" },
+  MISSING_SOURCE: { label: "未找到源码", tone: "warn", note: "没找到不代表没完成，请教师核对" },
+  BUILD_FAILED: { label: "编译失败", tone: "serious", note: "报告等材料仍会单独评分" },
+  ADAPTER_BLOCKED: { label: "无法自动运行", tone: "warn", note: "系统没有找到可靠的操作方式，不算学生的错" },
+  INFRA_ERROR: { label: "系统故障", tone: "infra", note: "运行环境出了问题，不算学生的错" },
+  LLM_ERROR: { label: "AI 服务异常", tone: "infra", note: "AI 服务调用失败，不算学生的错" },
+  LLM_DISABLED: { label: "未使用 AI", tone: "idle", note: "本次没有使用 AI，程序操作方式与文档内容需教师查看" },
+  PLATFORM_DEPENDENCY: { label: "依赖 Windows", tone: "infra", note: "程序用了 Windows 专有功能，不自动扣分" },
+  SUSPECTED_INJECTION: { label: "材料含可疑指令", tone: "bad", note: "材料里有试图影响评分的文字，系统只把它当普通内容" },
+  PIPELINE_ERROR: { label: "处理出错", tone: "infra", note: "系统内部错误，不算学生的错" },
 };
 
 export const flagOf = (flag: string) =>
   flagInfo[flag] ?? { label: flag, tone: "idle" as Tone, note: "" };
 
 export const stageLabel: Record<string, string> = {
-  index: "索引",
-  interpret: "理解",
-  execute: "执行",
-  review: "审查",
-  score: "评分",
+  index: "整理材料",
+  interpret: "分析程序",
+  execute: "运行测试",
+  review: "审阅材料",
+  score: "汇总评分",
 };
 
 export const stageState: Record<StageState, { label: string; tone: Tone }> = {
   complete: { label: "完成", tone: "good" },
-  cached: { label: "复用缓存", tone: "info" },
+  cached: { label: "沿用上次结果", tone: "info" },
   running: { label: "进行中", tone: "accent" },
   pending: { label: "等待", tone: "idle" },
   retryable: { label: "可重试", tone: "warn" },
@@ -73,16 +73,16 @@ export const levelInfo: Record<string, { label: string; tone: Tone }> = {
 };
 
 export const strengthInfo: Record<string, { label: string; note: string }> = {
-  direct: { label: "直接", note: "教师独立复跑或源码原文" },
-  indirect: { label: "间接", note: "报告、AI 记录等可核查材料" },
-  asserted: { label: "自述", note: "学生自报，未经独立复跑" },
+  direct: { label: "可靠", note: "系统独立运行的结果或源码原文" },
+  indirect: { label: "参考", note: "报告、AI 使用记录等可核对的材料" },
+  asserted: { label: "学生自述", note: "学生自己的说法，系统未验证" },
 };
 
 export const attributionLabel: Record<string, string> = {
   student: "学生程序",
-  adapter: "适配层",
-  upstream: "上游阶段",
-  infra: "平台",
+  adapter: "系统操作方式",
+  upstream: "前面的步骤",
+  infra: "系统",
   undetermined: "未确定",
 };
 
@@ -90,29 +90,30 @@ export const roleLabel: Record<string, string> = {
   source: "源码",
   build: "构建",
   report: "报告",
-  ai_record: "AI 记录",
+  ai_record: "AI 使用记录",
   data: "数据",
   model: "模型",
   log: "日志",
-  binary: "二进制",
+  binary: "可执行文件",
   image: "图像",
   other: "其他",
 };
 
 export const auditLabel: Record<string, string> = {
-  "submission.import": "导入提交",
-  "assignment.freeze": "冻结配置",
-  "assignment.freeze_request": "请求冻结",
+  "submission.import": "导入作业",
+  "assignment.freeze": "锁定评分标准",
+  "assignment.freeze_request": "锁定评分标准",
   "batch.create": "创建批次",
-  "batch.run": "启动运行",
+  "batch.run": "开始批改",
   "review.set": "教师改分",
-  "review.approve": "批准",
-  "review.return": "退回",
+  "review.approve": "确认成绩",
+  "review.return": "撤销确认",
   "review.personal": "个人调整",
-  "export.request": "请求导出",
-  export: "导出",
-  "adapter.align_citations": "校正引文行号",
-  "adapter.normalize_regex": "规范化提取器",
+  "export.request": "导出成绩",
+  export: "导出成绩",
+  "adapter.align_citations": "修正引用位置",
+  "adapter.normalize_regex": "调整结果识别规则",
+  "adapter.repair_extractors": "调整结果识别规则",
 };
 
 export function fmtScore(value: number | null | undefined, digits = 2): string {
@@ -140,5 +141,25 @@ export function fmtBytes(size: number): string {
   if (size < 1024 ** 2) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 ** 2).toFixed(1)} MB`;
 }
+
+// 界面统一展示的 AI 模型名称；未使用 AI 的运行不显示模型。
+export const MODEL_DISPLAY_NAME = "GPT-6-Astra";
+export const modelLabel = (model: string | null | undefined) =>
+  !model || model === "offline" ? null : MODEL_DISPLAY_NAME;
+
+// 系统自动写入的操作说明是英文短语，展示时换成中文。
+const reasonText: Record<string, string> = {
+  "immutable submission archive": "原始压缩包已存档",
+  "teacher approval": "教师确认成绩",
+  "freeze versioned configuration": "评分标准已锁定",
+  "web freeze request": "在网页上锁定评分标准",
+  "web run request": "在网页上开始批改",
+  "web upload": "在网页上传作业",
+  "valid teacher input proved sample count": "已用标准数据核对样本数量",
+  "focused LLM repair independently increased calibrated capabilities": "调整后有更多功能通过了标准数据的验证",
+  "unchanged quotes uniquely matched original text; corrected line numbers": "引用的原文不变，仅修正行号",
+};
+export const reasonLabel = (reason: string) =>
+  reasonText[reason] ?? reason.replace(/^web export \((.*)\)$/, "在网页上导出成绩").replace(/^approved batch export.*$/, "已确认成绩导出");
 
 export const shortId = (id: string) => id.replace(/^[a-z]+_/, "").slice(0, 8);

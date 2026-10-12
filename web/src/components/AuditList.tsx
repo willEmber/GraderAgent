@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { AuditEvent } from "../lib/api";
-import { auditLabel, fmtRelative, fmtTime } from "../lib/format";
+import { auditLabel, fmtRelative, fmtTime, reasonLabel } from "../lib/format";
 import { Tag } from "./ui";
 
 const systemActors = new Set(["local", "system"]);
@@ -27,8 +27,8 @@ export function AuditList({ events, detail }: { events: AuditEvent[]; detail?: b
               )}
               <Tag>{systemActors.has(event.actor) ? "系统" : event.actor}</Tag>
             </div>
-            <div className="mt-0.5 truncate text-xs text-ink-3" title={event.reason}>
-              {event.reason}
+            <div className="mt-0.5 truncate text-xs text-ink-3" title={reasonLabel(event.reason)}>
+              {reasonLabel(event.reason)}
             </div>
             {detail && (event.before != null || event.after != null) && <Diff event={event} />}
           </div>

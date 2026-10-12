@@ -242,8 +242,9 @@ def test_review_audit_export_and_automatic_score_preserved(course, tmp_path):
         ],
     )
     store.update("submission", submission, record)
-    with pytest.raises(ValueError, match="approval"):
-        export_batch(store, batch)
+    # Exporting before approval is allowed, is marked unconfirmed and does not change the status.
+    assert "False" in (export_batch(store, batch) / "grades.csv").read_text(encoding="utf-8-sig")
+    assert store.get("submission", submission)["data"]["status"] == "NEEDS_REVIEW"
     set_score(store, submission, "one", 80, "Teacher", "已复核")
     changed = store.get("submission", submission)["data"]["scores"][0]
     assert changed["suggested_score"] == 60 and changed["teacher_score"] == 80

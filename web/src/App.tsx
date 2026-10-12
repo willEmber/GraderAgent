@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Route, Routes } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
+import { Boundary } from "./components/Boundary";
 import { type Theme, ThemeContext } from "./components/charts";
 import { Gate, Shell } from "./components/Shell";
 import { session, UNAUTHORIZED } from "./lib/api";
@@ -14,6 +15,7 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(
     () => (localStorage.getItem("grader.theme") as Theme | null) ?? "dark",
   );
+  const location = useLocation();
   const [ready, setReady] = useState(() => Boolean(session.token && session.actor));
 
   useEffect(() => {
@@ -34,6 +36,7 @@ export function App() {
     <ThemeContext.Provider value={theme}>
       {ready ? (
         <Shell theme={theme} onTheme={setTheme} onSignOut={() => setReady(false)}>
+          <Boundary resetKey={location.pathname}>
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/batches" element={<Batches />} />
@@ -43,6 +46,7 @@ export function App() {
             <Route path="/system" element={<System />} />
             <Route path="*" element={<Overview />} />
           </Routes>
+          </Boundary>
         </Shell>
       ) : (
         <Gate onReady={() => setReady(true)} />

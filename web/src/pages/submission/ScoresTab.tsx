@@ -10,9 +10,9 @@ import { fmtScore, levelInfo, testStatus } from "../../lib/format";
 import { CitationChip, EvidenceChip, useWorkbenchNav } from "./shared";
 
 const sourceLabel: Record<Criterion["source"], string> = {
-  tests: "教师测试",
-  finding: "材料审查",
-  teacher_only: "仅教师填写",
+  tests: "运行测试",
+  finding: "材料评阅",
+  teacher_only: "教师填写",
 };
 
 export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: string | null }) {
@@ -45,17 +45,17 @@ export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: st
   if (data.scores.length === 0)
     return (
       <div className="card px-6 py-12 text-center text-[13px] text-ink-3">
-        这份提交还没有评分结果。{data.import_error ? `导入被拒绝：${data.import_error}` : "请先在批次页运行批改。"}
+        这份作业还没有批改结果。{data.import_error ? "压缩包没有通过安全检查，未能导入。" : "请先回到批次页开始批改。"}
       </div>
     );
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between text-xs text-ink-3">
-        <span>自动建议分始终保留；教师分单独记录并写入审计。</span>
+        <span>系统建议分会一直保留；教师给的分数单独记录，并留有操作记录。</span>
         <span className="flex items-center gap-1.5">
           <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">J</kbd>
-          <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">K</kbd> 切换子项
+          <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">K</kbd> 上下切换
           <kbd className="ml-1.5 rounded border border-line bg-surface-2 px-1 font-mono">E</kbd> 改分
         </span>
       </div>
@@ -186,13 +186,13 @@ function ScoreItem({
             {score.teacher_score !== null ? (
               <Pill tone="good">教师已评</Pill>
             ) : score.review_status === "NEEDS_REVIEW" ? (
-              <Pill tone="warn">{score.suggested_score === null ? "待教师评分" : "须人工复核"}</Pill>
+              <Pill tone="warn">{score.suggested_score === null ? "待教师评分" : "需教师核对"}</Pill>
             ) : (
-              <Pill tone="info">建议分待确认</Pill>
+              <Pill tone="info">已有建议分</Pill>
             )}
             {teacherOnly && (
-              <Tip label="答辩与个人表现只能由教师填写，系统不会依据上传材料推断。">
-                <span><Tag><UserRoundCheck size={11} className="mr-1" />含教师专评</Tag></span>
+              <Tip label="答辩和个人表现只能由教师填写，系统不会根据上传的材料猜测。">
+                <span><Tag><UserRoundCheck size={11} className="mr-1" />含教师填写部分</Tag></span>
               </Tip>
             )}
           </div>
@@ -220,7 +220,7 @@ function ScoreItem({
                       <Pill tone={levelInfo[finding.level].tone}>{levelInfo[finding.level].label}</Pill>
                     )}
                     {criterion.source === "finding" && finding && !finding.verified && finding.level !== "insufficient_evidence" && (
-                      <Tag>引文未通过回查</Tag>
+                      <Tag>引用的原文未核对上</Tag>
                     )}
                   </div>
                   {criterion.source === "finding" && finding && (
@@ -234,7 +234,7 @@ function ScoreItem({
                     </div>
                   )}
                   {criterion.source === "teacher_only" && (
-                    <p className="ml-11 mt-1 text-xs text-ink-3">系统不评价此项，请依据答辩与现场表现填写。</p>
+                    <p className="ml-11 mt-1 text-xs text-ink-3">系统不评这一部分，请根据答辩和现场表现填写。</p>
                   )}
                 </li>
               );
@@ -243,7 +243,7 @@ function ScoreItem({
 
           {refs.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-ink-3">证据</span>
+              <span className="text-[11px] text-ink-3">依据</span>
               {refs.slice(0, 8).map((e) => <EvidenceChip key={e.id} evidence={e} tests={runTests} />)}
               {refs.length > 8 && (
                 <button className="text-[11px] text-ink-3 hover:text-accent" onClick={() => nav.setTab("evidence")}>
@@ -255,9 +255,9 @@ function ScoreItem({
         </div>
 
         <div className="flex shrink-0 items-start gap-5">
-          <Figure label="自动建议" value={score.suggested_score} max={score.max_score} pending="未决" sub={score.suggested_score === null ? `已确定 ${fmtScore(score.resolved_points)}` : undefined} muted={score.teacher_score !== null} />
+          <Figure label="系统建议" value={score.suggested_score} max={score.max_score} pending="待定" sub={score.suggested_score === null ? `已确定 ${fmtScore(score.resolved_points)}` : undefined} muted={score.teacher_score !== null} />
           <Figure label="教师分" value={score.teacher_score} max={score.max_score} pending="—" strong />
-          <Tip label={locked ?? "修改教师分（需填写原因）"}>
+          <Tip label={locked ?? "填写或修改教师分（需要写明原因）"}>
             <span>
               <Button
                 size="sm"
@@ -358,8 +358,8 @@ function ScoreForm({ submission, score, onClose }: { submission: string; score: 
           className={clsx("num", !valid && value !== "" && "border-bad")}
         />
       </Field>
-      <Field label="原因" hint="必填，写入审计记录">
-        <Textarea rows={1} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：依据答辩与分工材料复核" className="min-h-9 resize-y" />
+      <Field label="原因" hint="必填，会保存在操作记录里">
+        <Textarea rows={1} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：结合答辩情况评定" className="min-h-9 resize-y" />
       </Field>
       <div className="flex gap-2">
         <Button type="button" variant="ghost" onClick={onClose}>取消</Button>

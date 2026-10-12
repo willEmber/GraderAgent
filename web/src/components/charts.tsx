@@ -129,7 +129,7 @@ export function CountUp({
 
 /* ---------- 分数环 ---------- */
 
-// 总分未决时只画“已确定部分”的弧，并在中心写“未决”，绝不显示为 0 分。
+// 总分未定时只画“已确定部分”的弧，并在中心写“待定”，绝不显示为 0 分。
 export function ScoreRing({
   total,
   resolved,
@@ -173,9 +173,9 @@ export function ScoreRing({
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         {pending ? (
           <>
-            <span className="text-[22px] font-semibold tracking-tight">未决</span>
+            <span className="text-[22px] font-semibold tracking-tight">待定</span>
             <span className="num mt-0.5 text-[11px] text-ink-3">
-              已确定 {Number(resolved.toFixed(2))} · 待定 {unresolved} 项
+              已确定 {Number(resolved.toFixed(2))} 分 · {unresolved} 项待评
             </span>
           </>
         ) : (

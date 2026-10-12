@@ -7,8 +7,8 @@ import { Meter, ScoreRing } from "../components/charts";
 import {
   Button, Card, Dialog, ease, ErrorNote, Field, Input, Notice, Page, Pill, Skeleton, Tabs, Tag, Textarea, Tip, useToast,
 } from "../components/ui";
-import { get, post, type SubmissionDetail } from "../lib/api";
-import { flagOf, fmtScore, shortId, submissionStatus } from "../lib/format";
+import { get, post, type SubmissionDetail, type TestStatus } from "../lib/api";
+import { flagOf, fmtScore, modelLabel, submissionStatus, testStatus } from "../lib/format";
 import { EvidenceTab, HistoryTab, MaterialsTab, PlanTab } from "./submission/OtherTabs";
 import { ScoresTab } from "./submission/ScoresTab";
 import { type TabId, useWorkbenchNav } from "./submission/shared";
@@ -33,14 +33,14 @@ export function SubmissionPage() {
     );
 
   const approved = data.status === "APPROVED" || data.status === "EXPORTED";
-  const locked = data.busy ? "正在批改，完成后才能修改" : approved ? "已批准的成绩不能直接修改，请先退回" : null;
+  const locked = data.busy ? "正在批改，完成后才能修改" : approved ? "成绩已确认，修改前请先撤销确认" : null;
   const tabs: { id: TabId; label: string; count?: number }[] = [
     { id: "scores", label: "评分", count: data.scores.length },
     { id: "tests", label: "测试", count: data.teacher_tests.length },
-    { id: "evidence", label: "证据", count: data.evidence.length },
-    { id: "materials", label: "材料" },
-    { id: "plan", label: "适配计划" },
-    { id: "history", label: "流水线与审计" },
+    { id: "evidence", label: "评分依据", count: data.evidence.length },
+    { id: "materials", label: "作业材料" },
+    { id: "plan", label: "运行方式" },
+    { id: "history", label: "处理与操作记录" },
   ];
 
   return (
@@ -76,6 +76,13 @@ export function SubmissionPage() {
   );
 }
 
+// 后端给出的待处理原因里带有内部代码，展示前换成通俗说法。
+function plainReason(reason: string): string {
+  const flag = /^标记 (\w+)$/.exec(reason);
+  if (flag) return flagOf(flag[1]).label;
+  return reason.replace(/^(\S+) (REVIEW|NOT_RUN|INFRA_ERROR)：/, (_, id, status: TestStatus) => `测试 ${id} ${testStatus[status].label}：`);
+}
+
 function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: string | null; approved: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -96,7 +103,12 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
     mutationFn: () => post<SubmissionDetail>(`/submissions/${data.submission_id}/approve`),
     onSuccess: (updated) => {
       refresh(updated);
-      toast("ok", `${data.group_alias} 已批准，总分 ${fmtScore(updated.proposed_total)}`);
+      toast(
+        "ok",
+        updated.proposed_total === null
+          ? `${data.group_alias} 成绩已确认，仍有未评的项目可随时补评`
+          : `${data.group_alias} 成绩已确认，总分 ${fmtScore(updated.proposed_total)}`,
+      );
     },
     onError: (e) => toast("error", e.message),
   });
@@ -104,10 +116,10 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
   const blocker = data.busy
     ? "正在批改"
     : data.scores.length === 0
-      ? "尚无评分结果"
-      : mustReview.length
-        ? `还有 ${mustReview.length} 个子项需要教师评分`
-        : null;
+      ? "还没有批改结果"
+      : null;
+  // 未评的项目只作提醒，不妨碍确认成绩。
+  const reminder = mustReview.length ? `还有 ${mustReview.length} 项建议教师看一下` : null;
 
   return (
     <Card rise={false} className="relative overflow-hidden">
@@ -126,14 +138,11 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
             ))}
           </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            {data.draft && <Tag>Rubric 草稿</Tag>}
-            {data.asset_provenance === "synthetic_development" && <Tag>合成测试资产</Tag>}
-            {data.model && <Tag mono>{data.model}</Tag>}
-            <Tip label={`原包 SHA-256 ${data.archive_hash}`}>
-              <span><Tag mono>包 {data.archive_hash.slice(0, 10)}</Tag></span>
+            {modelLabel(data.model) && <Tag>AI 模型 {modelLabel(data.model)}</Tag>}
+            <Tip label={`原始压缩包的校验码：${data.archive_hash}`}>
+              <span><Tag>原始文件已存档</Tag></span>
             </Tip>
-            <Tag mono>{shortId(data.submission_id)}</Tag>
-            {data.reviewer && <Tag>复核人 {data.reviewer}</Tag>}
+            {data.reviewer && <Tag>确认人 {data.reviewer}</Tag>}
           </div>
 
           <div className="mt-5 grid grid-cols-5 gap-4">
@@ -147,7 +156,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
                   <div className="num mb-1.5 mt-0.5 text-[13px]">
                     <span className="font-semibold">{scores.length ? fmtScore(points, 1) : "—"}</span>
                     <span className="text-ink-3"> / {category.max_score}</span>
-                    {!resolved && scores.length > 0 && <span className="ml-1 text-[11px] text-ink-3">待定</span>}
+                    {!resolved && scores.length > 0 && <span className="ml-1 text-[11px] text-ink-3">未评完</span>}
                   </div>
                   <Meter value={points} max={category.max_score} partial={!resolved} tone={resolved ? "accent" : "warn"} />
                 </div>
@@ -160,10 +169,10 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
           <div className="space-y-2">
             {approved ? (
               <Button className="w-full" icon={<Undo2 size={15} />} onClick={() => setReturning(true)}>
-                退回重评
+                撤销确认
               </Button>
             ) : (
-              <Tip label={blocker ?? "确认全部子项后批准为正式成绩"}>
+              <Tip label={blocker ?? reminder ?? "各项分数无误后，确认为正式成绩"}>
                 <span className="block">
                   <Button
                     className="w-full"
@@ -173,7 +182,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
                     loading={approve.isPending}
                     onClick={() => approve.mutate()}
                   >
-                    批准成绩
+                    确认成绩
                   </Button>
                 </span>
               </Tip>
@@ -185,10 +194,12 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
           </div>
           <p className="text-[11px] leading-relaxed text-ink-3">
             {approved
-              ? "已批准。需要修改时先退回，退回原因会写入审计。"
+              ? "成绩已确认。需要修改时请先撤销确认。"
               : blocker
-                ? `${blocker}，暂不能批准。`
-                : "全部子项已有分数。批准后才可导出，批准前仍可逐项修改。"}
+                ? `${blocker}，暂时不能确认成绩。`
+                : reminder
+                  ? `${reminder}，不影响确认；撤销确认后可以随时补评。`
+                  : "各项都已有分数，确认前仍可逐项修改。"}
           </p>
         </div>
       </div>
@@ -196,10 +207,10 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
       {(data.manual_review_reasons.length > 0 || data.import_error || data.pipeline_error) && !approved && (
         <div className="border-t border-line bg-surface-2/50 px-6 py-3">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
-            <span className="font-medium text-ink-2">需人工处理</span>
-            {data.import_error && <Tag>导入被拒绝：{data.import_error}</Tag>}
-            {data.pipeline_error && <Tag>流水线异常 {data.pipeline_error}（平台问题）</Tag>}
-            {data.manual_review_reasons.map((reason) => <Tag key={reason}>{reason}</Tag>)}
+            <span className="font-medium text-ink-2">提醒</span>
+            {data.import_error && <Tag>压缩包没有通过安全检查，未能导入</Tag>}
+            {data.pipeline_error && <Tag>这份作业没有处理完，可以重新批改</Tag>}
+            {data.manual_review_reasons.map((reason) => <Tag key={reason}>{plainReason(reason)}</Tag>)}
           </div>
         </div>
       )}
@@ -227,7 +238,7 @@ function ReturnDialog({
     mutationFn: () => post<SubmissionDetail>(`/submissions/${data.submission_id}/return`, { reason: reason.trim() }),
     onSuccess: (updated) => {
       onDone(updated);
-      toast("ok", `${data.group_alias} 已退回，可重新改分或重跑`);
+      toast("ok", `已撤销 ${data.group_alias} 的成绩确认，可以重新改分`);
       setReason("");
       onOpenChange(false);
     },
@@ -236,20 +247,20 @@ function ReturnDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`退回 ${data.group_alias}`}
-      description="退回后状态变为待复核，已有的教师分与自动原分都会保留。"
+      title={`撤销 ${data.group_alias} 的成绩确认`}
+      description="撤销后可以重新改分，已经填写的分数都会保留。"
     >
-      <Field label="退回原因" hint="必填，写入审计记录">
+      <Field label="原因" hint="必填，会保存在操作记录里">
         <Textarea autoFocus rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
       {data.status === "EXPORTED" && (
-        <div className="mt-3"><Notice>这份成绩已导出过。退回后需重新批准并再次导出，旧导出文件不会自动撤回。</Notice></div>
+        <div className="mt-3"><Notice>这份成绩已经导出过。撤销后需要重新确认并再次导出，之前导出的文件不会自动更新。</Notice></div>
       )}
       {mutation.error && <div className="mt-3"><ErrorNote error={mutation.error} /></div>}
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
         <Button variant="danger" loading={mutation.isPending} disabled={!reason.trim()} onClick={() => mutation.mutate()}>
-          确认退回
+          撤销确认
         </Button>
       </div>
     </Dialog>
@@ -297,14 +308,14 @@ function PersonalDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="个人调整分"
-      description="答辩与个人表现只能由教师输入。个人调整与小组分分开记录，不覆盖小组原分。"
+      description="用于体现答辩和个人表现的差异，只能由教师填写。个人调整单独记录，不会改动小组分。"
       width={520}
     >
       {latest.length > 0 ? (
         <table className="mb-5 w-full text-[13px]">
           <thead>
             <tr className="text-left text-[11px] text-ink-3">
-              <th className="pb-1.5 font-normal">成员代号</th>
+              <th className="pb-1.5 font-normal">成员编号</th>
               <th className="pb-1.5 text-right font-normal">小组分</th>
               <th className="pb-1.5 text-right font-normal">调整</th>
               <th className="pb-1.5 text-right font-normal">个人最终</th>
@@ -314,7 +325,7 @@ function PersonalDialog({
             {latest.map((p) => (
               <tr key={p.student_alias} className="border-t border-line" title={`${p.actor}：${p.reason}`}>
                 <td className="py-2 font-mono text-xs">{p.student_alias}</td>
-                <td className="num py-2 text-right text-ink-2">{data.proposed_total === null ? "未决" : fmtScore(data.proposed_total)}</td>
+                <td className="num py-2 text-right text-ink-2">{data.proposed_total === null ? "待定" : fmtScore(data.proposed_total)}</td>
                 <td className="num py-2 text-right">{p.teacher_adjustment > 0 ? "+" : ""}{p.teacher_adjustment}</td>
                 <td className="num py-2 text-right font-semibold">
                   {data.proposed_total === null ? "—" : fmtScore(data.proposed_total + p.teacher_adjustment)}
@@ -331,14 +342,14 @@ function PersonalDialog({
       ) : (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <Field label="成员代号" hint="字母、数字、_ 或 -">
+            <Field label="成员编号" hint="字母、数字、_ 或 -">
               <Input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder={`${data.group_alias}_P001`} className="font-mono" />
             </Field>
             <Field label="调整分" hint="可为负数">
               <Input value={adjustment} onChange={(e) => setAdjustment(e.target.value)} inputMode="decimal" placeholder="例如 -2" className="num" />
             </Field>
           </div>
-          <Field label="原因" hint="必填，写入审计记录">
+          <Field label="原因" hint="必填，会保存在操作记录里">
             <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：答辩中未能说明自己负责的模块" />
           </Field>
           {mutation.error && <ErrorNote error={mutation.error} />}

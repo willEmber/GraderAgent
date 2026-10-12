@@ -4,6 +4,7 @@ import re
 import secrets
 import shutil
 import threading
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,6 +24,15 @@ from grader.pipeline import STAGES, Pipeline, create_batch, environment_checks, 
 from grader.store import Store, new_id, now
 
 EXPORT_FORMATS = Literal["all", "csv", "json", "html", "markdown"]
+
+
+SESSION_SECONDS = 12 * 3600
+LOGIN_WINDOW_SECONDS, LOGIN_ATTEMPTS = 300, 5
+
+
+class LoginBody(Model):
+    username: str = Field(max_length=128)
+    password: str = Field(max_length=256)
 
 
 class Actor(Model):
@@ -185,17 +195,39 @@ def effective(score: dict) -> float | None:
 
 def create_app(
     store: Store,
-    token: str,
+    account: tuple[str, str],
     config_dir: Path = Path("configs/course"),
     web_dir: Path | None = None,
 ) -> FastAPI:
     app = FastAPI(title="GraderAgent", docs_url=None, redoc_url=None, openapi_url=None)
     jobs = Jobs(store)
 
-    def authorized(request: Request):
-        supplied = request.headers.get("authorization", "")
-        if not secrets.compare_digest(supplied.encode(), f"Bearer {token}".encode()):
-            raise HTTPException(401, "invalid access token")
+    sessions: dict[str, tuple[str, float]] = {}
+    failures: list[float] = []
+
+    def authorized(request: Request) -> str:
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        entry = sessions.get(token)
+        if entry is None or entry[1] < time.time():
+            sessions.pop(token, None)
+            raise HTTPException(401, "登录已失效，请重新登录")
+        return entry[0]
+
+    @app.post("/api/v1/login")
+    def login(body: LoginBody):
+        moment = time.monotonic()
+        failures[:] = [t for t in failures if moment - t < LOGIN_WINDOW_SECONDS]
+        if len(failures) >= LOGIN_ATTEMPTS:
+            raise HTTPException(429, "登录尝试过多，请稍后再试")
+        # Both comparisons always run, so timing does not reveal which field was wrong.
+        matched = secrets.compare_digest(body.username.encode(), account[0].encode())
+        matched &= secrets.compare_digest(body.password.encode(), account[1].encode())
+        if not matched:
+            failures.append(moment)
+            raise HTTPException(401, "账号或密码不正确")
+        token = secrets.token_urlsafe(32)
+        sessions[token] = (account[0], time.time() + SESSION_SECONDS)
+        return {"token": token, "username": account[0]}
 
     @app.exception_handler(ValueError)
     def rejected(_: Request, exc: ValueError):
@@ -325,8 +357,13 @@ def create_app(
         return latest
 
     @api.get("/session")
-    def session():
-        return {"workspace": store.root.name, "stages": STAGES, "config_dir": config_dir.name}
+    def session(username: str = Depends(authorized)):
+        return {"workspace": store.root.name, "stages": STAGES, "username": username}
+
+    @api.post("/logout")
+    def logout(request: Request):
+        sessions.pop(request.headers.get("authorization", "").removeprefix("Bearer "), None)
+        return {"ok": True}
 
     @api.get("/overview")
     def overview():
@@ -475,6 +512,134 @@ def create_app(
     @api.get("/batches/{id}")
     def batch(id: str):
         return batch_view(store.get("batch", id), detail=True)
+
+    @api.get("/batches/{id}/grades")
+    def batch_grades(id: str):
+        """Score table: every submission by rubric category, with the reasons behind each item."""
+        data = store.get("batch", id)["data"]
+        rubric = frozen(store, data["assignment_id"]).rubric
+        rows = []
+        for submission in data["submission_ids"]:
+            record = store.get("submission", submission)["data"]
+            scores = {s["id"]: s for s in record.get("scores", [])}
+            tests = {t["id"]: t for t in record.get("tests", [])}
+            findings = {f["criterion_id"]: f for f in record.get("findings", [])}
+            # The teacher's latest stated reason per item doubles as the teacher comment.
+            teacher_reasons = {
+                row["data"]["after"]["id"]: row["data"]["reason"]
+                for row in store.list("audit_event", submission)
+                if row["data"]["action"] == "review.set"
+            }
+            categories = []
+            for category in rubric.categories:
+                items = []
+                for item in category.items:
+                    score = scores.get(item.id)
+                    if score is None:
+                        continue
+                    items.append(
+                        {
+                            "id": item.id,
+                            "title": item.title,
+                            "max_score": item.max_score,
+                            "score": effective(score),
+                            "suggested_score": score["suggested_score"],
+                            "teacher_score": score["teacher_score"],
+                            "resolved_points": score["resolved_points"],
+                            "teacher_reason": teacher_reasons.get(item.id)
+                            if score["teacher_score"] is not None
+                            else None,
+                            "teacher_only": any(c.source == "teacher_only" for c in item.criteria),
+                            "tests": [
+                                {
+                                    "id": case,
+                                    "title": tests[case]["title"],
+                                    "status": tests[case]["status"],
+                                }
+                                for c in item.criteria
+                                if c.source == "tests"
+                                for case in c.cases
+                                if case in tests
+                            ],
+                            "findings": [
+                                {
+                                    "level": findings[c.id]["level"],
+                                    "rationale": findings[c.id]["rationale"],
+                                }
+                                for c in item.criteria
+                                if c.source == "finding" and c.id in findings
+                            ],
+                        }
+                    )
+                resolved = bool(items) and all(i["score"] is not None for i in items)
+                categories.append(
+                    {
+                        "id": category.id,
+                        "points": round(
+                            sum(
+                                i["resolved_points"] if i["score"] is None else i["score"]
+                                for i in items
+                            ),
+                            4,
+                        ),
+                        "resolved": resolved,
+                        "items": items,
+                    }
+                )
+            rows.append(
+                {
+                    "id": submission,
+                    "group_alias": record["group_alias"],
+                    "status": record["status"],
+                    "flags": record["flags"],
+                    "total": record.get("proposed_total"),
+                    "resolved_points": round(sum(c["points"] for c in categories), 4),
+                    "unresolved_items": sum(
+                        i["score"] is None for c in categories for i in c["items"]
+                    ),
+                    "graded": bool(scores),
+                    "categories": categories,
+                }
+            )
+        # Every graded submission is ranked. A total with open items counts the points settled
+        # so far and is flagged as provisional, so the table never presents it as final.
+        for row in rows:
+            row["provisional"] = row["graded"] and row["total"] is None
+            row["ranking_score"] = (
+                None
+                if not row["graded"]
+                else row["resolved_points"]
+                if row["total"] is None
+                else row["total"]
+            )
+        totals = [r["ranking_score"] for r in rows if r["ranking_score"] is not None]
+        for row in rows:
+            row["rank"] = (
+                None
+                if row["ranking_score"] is None
+                else 1 + sum(t > row["ranking_score"] for t in totals)
+            )
+        rows.sort(
+            key=lambda r: (
+                r["rank"] is None,
+                r["rank"] or 0,
+                -r["resolved_points"],
+                r["group_alias"],
+            )
+        )
+        return {
+            "categories": [
+                {"id": c.id, "title": c.title, "max_score": c.max_score} for c in rubric.categories
+            ],
+            "rows": rows,
+            "stats": {
+                "ranked": len(totals),
+                "highest": max(totals, default=None),
+                "lowest": min(totals, default=None),
+                "average": round(sum(totals) / len(totals), 2) if totals else None,
+                "provisional": sum(r["provisional"] for r in rows),
+            },
+        }
 
     @api.post("/batches/{id}/run")
     def batch_run(id: str, body: RunBody):

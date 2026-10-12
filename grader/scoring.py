@@ -72,6 +72,21 @@ def score(
     return scores
 
 
+def provisional(scores: list[Score]) -> float:
+    """Points settled so far; items nobody has scored yet contribute only their settled part."""
+    return round(
+        sum(
+            s.teacher_score
+            if s.teacher_score is not None
+            else s.suggested_score
+            if s.suggested_score is not None
+            else s.resolved_points
+            for s in scores
+        ),
+        4,
+    )
+
+
 def total(scores: list[Score]) -> float | None:
     values = [s.teacher_score if s.teacher_score is not None else s.suggested_score for s in scores]
     if any(v is None for v in values):

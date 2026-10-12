@@ -20,11 +20,11 @@ export function TestsTab({ data }: { data: SubmissionDetail }) {
       <section className="col-span-8 space-y-2">
         <header className="mb-1 flex items-center gap-2">
           <ShieldCheck size={15} className="text-good" />
-          <h2 className="text-[13px] font-semibold">教师独立复跑</h2>
-          <span className="text-xs text-ink-3">从源码重新编译，在无网络沙箱中执行；证据强度为“直接”。</span>
+          <h2 className="text-[13px] font-semibold">系统独立运行的测试</h2>
+          <span className="text-xs text-ink-3">用学生源码重新编译，在隔离、断网的环境中运行，结果可靠。</span>
         </header>
         {data.teacher_tests.length === 0 && (
-          <div className="card px-6 py-10 text-center text-[13px] text-ink-3">尚未执行教师测试。</div>
+          <div className="card px-6 py-10 text-center text-[13px] text-ink-3">还没有运行测试。</div>
         )}
         {data.teacher_tests.map((test) => (
           <TestCard
@@ -39,19 +39,19 @@ export function TestsTab({ data }: { data: SubmissionDetail }) {
 
       <aside className="col-span-4">
         <div className="card sticky top-[72px] p-5">
-          <h2 className="text-[13px] font-semibold">学生自报记录</h2>
+          <h2 className="text-[13px] font-semibold">学生自己的测试记录</h2>
           <p className="mt-1 text-xs text-ink-3">
-            日志、“N/N 通过”等是学生自述，证据强度最多为“自述”，不作为独立测试通过的依据。
+            学生提交的日志、“全部通过”等说法只是自述，系统没有验证，不能当作测试通过的依据。
           </p>
           <div className="mt-4 space-y-3">
-            {data.student_claims.length === 0 && <div className="text-[13px] text-ink-3">未发现自报的测试记录。</div>}
+            {data.student_claims.length === 0 && <div className="text-[13px] text-ink-3">没有发现学生自己的测试记录。</div>}
             {data.student_claims.map((claim) => (
               <div key={claim.artifact} className="rounded-lg border border-dashed border-line-strong p-3">
                 <div className="flex items-center justify-between">
                   <button className="font-mono text-xs hover:text-accent" onClick={() => nav.openArtifact(claim.artifact)}>
                     {claim.artifact}
                   </button>
-                  <Tag>自述 · 未复跑</Tag>
+                  <Tag>学生自述 · 未验证</Tag>
                 </div>
                 <pre className="mt-2 max-h-28 overflow-hidden whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-ink-3">
                   {claim.excerpt}
@@ -93,12 +93,12 @@ function TestCard({
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-semibold">{test.title}</span>
             <Pill tone={info.tone}>{info.label}</Pill>
-            <Tip label="这一结果归因于谁。只有归因为学生程序且明确不满足时才是未通过。">
-              <span><Tag>归因 · {attributionLabel[test.attribution]}</Tag></span>
+            <Tip label="这个结果是谁造成的。只有确实是学生程序的问题，才会判为未通过。">
+              <span><Tag>原因在 · {attributionLabel[test.attribution]}</Tag></span>
             </Tip>
             {test.oracle === "llm_grounded" && (
-              <Tip label="由 LLM 依据运行轨迹判定；若判为未通过，会强制转人工复核。">
-                <span><Tag>LLM 轨迹判定</Tag></span>
+              <Tip label="这一项由 AI 阅读运行过程后判断；如果判为未通过，必须由教师核对。">
+                <span><Tag>AI 判断</Tag></span>
               </Tip>
             )}
           </span>
@@ -118,7 +118,7 @@ function TestCard({
             <div className="border-t border-line px-5 py-4">
               {Object.keys(test.observed).length > 0 && (
                 <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
-                  观测值
+                  实际结果
                   {Object.entries(test.observed).map(([key, value]) => (
                     <span key={key} className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
                       {key} = {JSON.stringify(value).slice(0, 80)}
@@ -127,7 +127,7 @@ function TestCard({
                 </div>
               )}
               {test.run_ids.length === 0 ? (
-                <div className="text-[13px] text-ink-3">这条用例没有运行记录（{info.hint}）。</div>
+                <div className="text-[13px] text-ink-3">这项测试没有运行记录（{info.hint}）。</div>
               ) : (
                 <Trace submission={submission} test={test.id} />
               )}
@@ -154,7 +154,7 @@ function Trace({ submission, test }: { submission: string; test: string }) {
   );
 }
 
-/** 终端风格的执行轨迹；“回放”按记录顺序逐步显示 PTY 交互。 */
+/** 终端风格的运行过程；“回放”按记录顺序逐步显示输入与输出。 */
 function Terminal({ run }: { run: RunResult }) {
   const steps = run.transcript as { direction: string; text: string; time: number }[];
   const [shown, setShown] = useState(steps.length);
@@ -208,18 +208,18 @@ function Terminal({ run }: { run: RunResult }) {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-3.5 py-2 text-[11px] text-ink-3">
         <span className="flex items-center gap-1.5">
           <span className="size-1.5 rounded-full" style={{ background: ok ? "var(--good)" : "var(--warn)" }} />
-          退出码 <span className="num text-ink-2">{run.exit_code ?? "—"}</span>
-          {run.signal ? ` · 信号 ${run.signal}` : ""}
+          结束状态 <span className="num text-ink-2">{run.exit_code ?? "—"}</span>
+          {run.signal ? "（异常终止）" : ""}
         </span>
         <span className="flex items-center gap-1">
           <Clock size={11} /> <span className="num">{(run.duration * 1000).toFixed(0)} ms</span>
         </span>
-        {run.timed_out && <span className="text-ink">超时终止</span>}
+        {run.timed_out && <span className="text-ink">运行超时，已终止</span>}
         {run.output_limited && <span className="text-ink">输出被截断</span>}
-        {run.interaction_error && <span className="text-ink">交互未按预期</span>}
-        {run.infra_error && <span className="text-ink">平台错误：{run.infra_error}</span>}
+        {run.interaction_error && <span className="text-ink">程序没有按预期响应</span>}
+        {run.infra_error && <span className="text-ink">系统错误：{run.infra_error}</span>}
         <span className="ml-auto">
-          {run.backend} · {run.seccomp ? "seccomp" : "无 seccomp"} · 限 {run.limits.wall_seconds}s / {run.limits.memory_mb}MB
+          隔离运行 · 限时 {run.limits.wall_seconds} 秒 · 内存上限 {run.limits.memory_mb} MB
         </span>
       </div>
     </div>

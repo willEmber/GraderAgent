@@ -45,11 +45,11 @@ export function EvidenceChip({ evidence, tests }: { evidence: Evidence; tests: M
         className={chip}
         disabled={!test}
         onClick={() => test && nav.openTest(test)}
-        title={evidence.kind === "run" ? "教师独立复跑的运行记录" : "教师测试输入"}
+        title={evidence.kind === "run" ? "系统独立运行的记录" : "测试用的输入数据"}
       >
         <TerminalSquare size={11} className="shrink-0" />
         <span className="truncate">
-          {evidence.kind === "run" ? "运行" : "输入"} {test ?? evidence.path.split("/").slice(-2, -1)[0] ?? evidence.path}
+          {evidence.kind === "run" ? "运行记录" : "测试数据"} {test ?? evidence.path.split("/").slice(-2, -1)[0] ?? evidence.path}
         </span>
       </button>
     );

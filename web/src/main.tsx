@@ -4,10 +4,8 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "./App";
 import { ToastProvider, TooltipProvider } from "./components/ui";
-import { adoptTokenFromUrl, ApiError } from "./lib/api";
+import { ApiError } from "./lib/api";
 import "./styles.css";
-
-adoptTokenFromUrl();
 
 const client = new QueryClient({
   defaultOptions: {
