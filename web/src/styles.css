@@ -169,6 +169,37 @@
   .halo {
     animation: halo 2.8s ease-out infinite;
   }
+  /* 登录页：淡出的网格底纹、缓慢漂移的光斑、流动的标题与表单描边 */
+  .gate-grid {
+    background-image: linear-gradient(var(--line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(70% 70% at 35% 45%, #000, transparent);
+  }
+  .gate-orb {
+    opacity: 0.13;
+    filter: blur(110px);
+    animation: drift 18s ease-in-out infinite alternate;
+  }
+  .gate-title {
+    background: linear-gradient(90deg, var(--accent-strong), var(--good), var(--accent), var(--accent-strong));
+    background-size: 300% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 9s linear infinite;
+  }
+  .gate-frame {
+    background: linear-gradient(120deg, var(--line-strong), var(--accent), var(--line-strong), var(--line-strong));
+    background-size: 300% 100%;
+    animation: shimmer 7s linear infinite;
+    box-shadow: 0 30px 80px -40px var(--accent);
+  }
+}
+
+@keyframes drift {
+  to {
+    transform: translate(70px, 50px) scale(1.12);
+  }
 }
 
 @keyframes orbit {

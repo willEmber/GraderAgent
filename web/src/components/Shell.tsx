@@ -14,12 +14,12 @@ import {
   UserRound,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
-import { get, login, logout, type Overview, session } from "../lib/api";
+import { get, logout, type Overview, session } from "../lib/api";
 import { submissionStatus } from "../lib/format";
 import type { Theme } from "./charts";
-import { Button, Dialog, ease, ErrorNote, Field, Input, Pill, Tip } from "./ui";
+import { Dialog, ease, Input, Pill, Tip } from "./ui";
 
 const NAV = [
   { to: "/", label: "总览", icon: LayoutDashboard, end: true },
@@ -28,7 +28,7 @@ const NAV = [
   { to: "/system", label: "系统状态", icon: Activity },
 ];
 
-function Logo() {
+export function Logo() {
   return (
     <div className="flex items-center gap-2.5 px-2">
       <div className="relative grid size-8 place-items-center rounded-[10px] bg-accent text-accent-ink shadow-[0_6px_18px_-6px_var(--accent)]">
@@ -278,60 +278,5 @@ function Palette({
         ))}
       </div>
     </Dialog>
-  );
-}
-
-export function Gate({ onReady }: { onReady: () => void }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await login(username.trim(), password);
-      onReady();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="relative grid min-h-screen place-items-center px-4">
-      <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "var(--glow)" }} />
-      <motion.form
-        onSubmit={submit}
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, ease }}
-        className="card relative w-full max-w-[400px] p-7"
-      >
-        <Logo />
-        <h1 className="mt-7 text-xl font-semibold tracking-tight">登录</h1>
-        <p className="mt-1.5 text-[13px] text-ink-3">登录后可导入作业、查看批改结果并确认成绩。</p>
-        <div className="mt-6 space-y-4">
-          <Field label="账号">
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus />
-          </Field>
-          <Field label="密码">
-            <Input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
-          </Field>
-          {error != null && <ErrorNote error={error} />}
-          <Button variant="primary" type="submit" loading={busy} disabled={!username.trim() || !password} className="w-full">
-            登录
-          </Button>
-        </div>
-      </motion.form>
-    </div>
   );
 }
