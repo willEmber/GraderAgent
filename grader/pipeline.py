@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import csv
 import re
+import shutil
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,16 +14,18 @@ from grader.domain import (
     BuildTarget,
     Citation,
     Finding,
+    Model,
     Score,
     Status,
     TestResult,
     digest,
 )
 from grader.evidence import align_citation, citation_evidence
+from grader.exporter import draft_report
 from grader.importer import UnsafeArchive, import_submission
 from grader.indexer import index_submission
 from grader.interpreter import interpret, repair_extractors
-from grader.llm import PROMPT_VERSION, LLMError, Provider
+from grader.llm import PROMPT_VERSION, CompatibleProvider, LLMError, Provider
 from grader.policy import PolicyError, validate_plan
 from grader.review import review_evidence
 from grader.sandbox import BwrapBackend, SandboxError
@@ -574,3 +578,61 @@ class Pipeline:
                     }
                 )
         return result
+
+
+def run_each(
+    store: Store,
+    pipeline: Pipeline,
+    batch: str,
+    only: str | None = None,
+    force: bool = False,
+    from_stage: str | None = None,
+    on_start: Callable[[str, str], None] | None = None,
+    on_done: Callable[[str, dict], None] | None = None,
+) -> list[dict]:
+    """Serial batch run shared by the CLI and the API; writes a draft report per submission."""
+    ids = store.get("batch", batch)["data"]["submission_ids"]
+    if only and only not in ids:
+        raise ValueError("submission is outside batch")
+    results = []
+    for id in ids:
+        if only and id != only:
+            continue
+        if on_start:
+            on_start(id, store.get("submission", id)["data"]["group_alias"])
+        output = pipeline.run_batch(batch, only=id, force=force, from_stage=from_stage)[0]
+        path = draft_report(store, id)
+        summary = {
+            k: output[k]
+            for k in ("id", "group_alias", "status", "flags", "proposed_total", "error")
+            if k in output
+        } | {"draft_report": str(path)}
+        results.append(summary)
+        if on_done:
+            on_done(id, summary)
+    return results
+
+
+class Probe(Model):
+    ok: bool
+
+
+def environment_checks(store: Store, llm: bool = False) -> dict:
+    checks = {"gcc": shutil.which("gcc") is not None, "bwrap": shutil.which("bwrap") is not None}
+    with tempfile.TemporaryDirectory(prefix="grader-doctor-") as tmp:
+        try:
+            result = BwrapBackend().probe(Path(tmp), Path(tmp))
+            checks["sandbox_isolation"] = result.exit_code == 0 and not result.infra_error
+            checks["sandbox_error"] = result.infra_error
+        except (SandboxError, OSError) as exc:
+            checks.update(sandbox_isolation=False, sandbox_error=type(exc).__name__)
+    provider = CompatibleProvider(store)
+    checks["llm_configured"] = bool(provider.base_url and provider.key and provider.model)
+    if llm:
+        try:
+            checks["llm_connected"] = provider.complete(
+                "doctor", "Return a JSON object with ok=true.", {"probe": True}, Probe
+            ).ok
+        except LLMError as exc:
+            checks.update(llm_connected=False, llm_error=str(exc))
+    return checks

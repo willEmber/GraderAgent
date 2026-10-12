@@ -2,8 +2,8 @@ import json
 
 import httpx
 
-from grader.cli import Probe
 from grader.llm import CompatibleProvider
+from grader.pipeline import Probe
 
 
 def test_configured_model_candidates_schema_fallback_and_cache(course, tmp_path, monkeypatch):

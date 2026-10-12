@@ -1,19 +1,16 @@
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
+import secrets
 from pathlib import Path
 
 import typer
 
 from grader.config import freeze, frozen, init_config, load_config
-from grader.domain import Model
-from grader.exporter import draft_report, export_batch, report
-from grader.llm import CompatibleProvider, LLMError, ReplayProvider
-from grader.pipeline import Pipeline, create_batch
+from grader.exporter import export_batch, report
+from grader.llm import CompatibleProvider, ReplayProvider
+from grader.pipeline import Pipeline, create_batch, environment_checks, run_each
 from grader.reviewer import adjust_personal, approve, return_submission, set_score
-from grader.sandbox import BwrapBackend, SandboxError
 from grader.store import Store
 
 app = typer.Typer(
@@ -94,27 +91,21 @@ def batch_run(
         if replay
         else CompatibleProvider(ctx.obj, attempts=config.policy.llm_attempts)
     )
-    pipeline = Pipeline(ctx.obj, provider)
-    results = []
-    ids = ctx.obj.get("batch", batch)["data"]["submission_ids"]
-    if only and only not in ids:
-        raise typer.BadParameter("submission is outside batch")
-    for id in ids:
-        if only and id != only:
-            continue
-        alias = ctx.obj.get("submission", id)["data"]["group_alias"]
-        typer.echo(f"开始处理 {alias}", err=True)
-        output = pipeline.run_batch(batch, only=id, force=force, from_stage=from_stage)[0]
-        path = draft_report(ctx.obj, id)
-        results.append(
-            {
-                k: output[k]
-                for k in ("id", "group_alias", "status", "flags", "proposed_total", "error")
-                if k in output
-            }
-            | {"draft_report": str(path)}
+    try:
+        results = run_each(
+            ctx.obj,
+            Pipeline(ctx.obj, provider),
+            batch,
+            only,
+            force,
+            from_stage,
+            on_start=lambda _, alias: typer.echo(f"开始处理 {alias}", err=True),
+            on_done=lambda _, out: typer.echo(
+                f"{out['group_alias']} 已完成：{out['status']}", err=True
+            ),
         )
-        typer.echo(f"{alias} 已完成：{output['status']}", err=True)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     emit(results)
 
 
@@ -201,30 +192,33 @@ def export(ctx: typer.Context, batch: str, format: str = "all"):
     emit({"directory": str(export_batch(ctx.obj, batch, format))})
 
 
-class Probe(Model):
-    ok: bool
-
-
 @app.command("doctor")
 def doctor(ctx: typer.Context, llm: bool = False):
-    checks = {"gcc": shutil.which("gcc") is not None, "bwrap": shutil.which("bwrap") is not None}
-    with tempfile.TemporaryDirectory(prefix="grader-doctor-") as tmp:
-        try:
-            result = BwrapBackend().probe(Path(tmp), Path(tmp))
-            checks["sandbox_isolation"] = result.exit_code == 0 and not result.infra_error
-            checks["sandbox_error"] = result.infra_error
-        except (SandboxError, OSError) as exc:
-            checks.update(sandbox_isolation=False, sandbox_error=type(exc).__name__)
-    provider = CompatibleProvider(ctx.obj)
-    checks["llm_configured"] = bool(provider.base_url and provider.key and provider.model)
-    if llm:
-        try:
-            checks["llm_connected"] = provider.complete(
-                "doctor", "Return a JSON object with ok=true.", {"probe": True}, Probe
-            ).ok
-        except LLMError as exc:
-            checks.update(llm_connected=False, llm_error=str(exc))
-    emit(checks)
+    emit(environment_checks(ctx.obj, llm))
+
+
+@app.command("serve")
+def serve(
+    ctx: typer.Context,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    config: Path = typer.Option(Path("configs/course"), help="校验与冻结使用的配置目录"),
+    web: Path = typer.Option(Path("web/dist"), help="前端构建产物目录"),
+    token: str | None = typer.Option(None, help="固定访问令牌，仅用于本地开发"),
+):
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise typer.BadParameter("管理端只监听本机地址")
+    import uvicorn
+
+    from grader.api import create_app
+
+    token = token or secrets.token_urlsafe(24)
+    typer.echo(f"管理端：http://{host}:{port}/#token={token}", err=True)
+    if not (web / "index.html").exists():
+        typer.echo(
+            f"未找到前端构建产物 {web}，仅提供 /api（在 web/ 下执行 npm run build）", err=True
+        )
+    uvicorn.run(create_app(ctx.obj, token, config, web), host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":
