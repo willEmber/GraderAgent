@@ -15,3 +15,7 @@ workspace/
 .uv-cache/
 *.egg-info/
 dist/
+
+# 前端
+web/node_modules/
+web/dist/

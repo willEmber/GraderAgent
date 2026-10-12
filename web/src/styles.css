@@ -1,0 +1,182 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* 设计令牌：页面与图表共用同一套角色变量，深浅主题只在这里切换。 */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0b0d;
+  --surface-1: #111316;
+  --surface-2: #171a1f;
+  --surface-3: #1f232a;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --ink: #eeeff2;
+  --ink-2: #b4b9c4;
+  --ink-3: #7a8190;
+  --accent: #7c8cff;
+  --accent-strong: #97a3ff;
+  --accent-ink: #0b0d1a;
+  --accent-soft: rgba(124, 140, 255, 0.13);
+  --good: #19b36b;
+  --warn: #f2a52a;
+  --serious: #ec835a;
+  --bad: #e5544f;
+  --infra: #9085e9;
+  --idle: #6b7280;
+  --info: #3987e5;
+  --grid: #24272e;
+  --seq-0: #1a2740;
+  --seq-1: #1c5cab;
+  --seq-2: #3987e5;
+  --seq-3: #86b6ef;
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.7);
+  --glow: radial-gradient(60% 50% at 20% 0%, rgba(124, 140, 255, 0.1), transparent 70%),
+    radial-gradient(40% 40% at 90% 10%, rgba(25, 179, 107, 0.05), transparent 70%);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f5f2;
+  --surface-1: #fcfcfb;
+  --surface-2: #f3f3f0;
+  --surface-3: #e9e9e4;
+  --line: rgba(11, 11, 11, 0.08);
+  --line-strong: rgba(11, 11, 11, 0.16);
+  --ink: #101114;
+  --ink-2: #4b4e57;
+  --ink-3: #80838c;
+  --accent: #4553d6;
+  --accent-strong: #3442c4;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(69, 83, 214, 0.09);
+  --good: #0f8f52;
+  --warn: #c27c00;
+  --serious: #cf6234;
+  --bad: #d03b3b;
+  --infra: #6250d6;
+  --idle: #8b8f99;
+  --info: #2a78d6;
+  --grid: #e4e3dd;
+  --seq-0: #dfeafa;
+  --seq-1: #86b6ef;
+  --seq-2: #2a78d6;
+  --seq-3: #104281;
+  --shadow: 0 1px 2px rgba(11, 11, 11, 0.04), 0 12px 28px -18px rgba(11, 11, 11, 0.18);
+  --glow: radial-gradient(60% 50% at 20% 0%, rgba(69, 83, 214, 0.07), transparent 70%);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-serious: var(--serious);
+  --color-bad: var(--bad);
+  --color-infra: var(--infra);
+  --color-idle: var(--idle);
+  --color-info: var(--info);
+  --font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui,
+    sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Cascadia Code", ui-monospace, "Noto Sans Mono CJK SC",
+    monospace;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  ::selection {
+    background: var(--accent-soft);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum", "cv11";
+  }
+  .eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+  .shimmer {
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s linear infinite;
+    border-radius: 8px;
+  }
+  /* 流水线进行中的阶段：沿轨道流动的高光 */
+  .flow {
+    background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s linear infinite;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

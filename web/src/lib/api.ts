@@ -1,0 +1,422 @@
+// 管理端 API 客户端。令牌与操作者代号只保存在 sessionStorage，关闭标签页即失效。
+
+export type TestStatus = "PASS" | "FAIL" | "REVIEW" | "NOT_RUN" | "INFRA_ERROR";
+export type SubmissionStatus =
+  | "IMPORTED"
+  | "NEEDS_REVIEW"
+  | "READY_FOR_REVIEW"
+  | "APPROVED"
+  | "EXPORTED";
+export type StageState =
+  | "complete"
+  | "retryable"
+  | "error"
+  | "cached"
+  | "running"
+  | "pending"
+  | "skipped";
+
+export interface CategoryPoints {
+  max: number;
+  points: number;
+  resolved: boolean;
+}
+
+export interface SubmissionRow {
+  id: string;
+  group_alias: string;
+  status: SubmissionStatus;
+  flags: string[];
+  proposed_total: number | null;
+  resolved_points: number;
+  unresolved_items: number;
+  tests: Record<string, TestStatus>;
+  test_counts: Partial<Record<TestStatus, number>>;
+  categories: Record<string, CategoryPoints>;
+  reviewer: string | null;
+  model: string | null;
+  imported_at: string;
+  busy: boolean;
+}
+
+export interface AuditEvent {
+  id: string;
+  target: string;
+  action: string;
+  actor: string;
+  reason: string;
+  time: string;
+  group_alias?: string | null;
+  before?: unknown;
+  after?: unknown;
+}
+
+export interface JobSubmission {
+  id: string;
+  group_alias: string;
+  state: "queued" | "running" | "done" | "error";
+  started: string | null;
+  ended: string | null;
+  result: { status?: string; error?: string } | null;
+  stages: { stage: string; state: StageState }[];
+}
+
+export interface Job {
+  id: string;
+  batch_id: string;
+  state: "queued" | "running" | "done" | "error";
+  created: string;
+  started: string | null;
+  ended: string | null;
+  error: string | null;
+  options: { only: string | null; force: boolean; from_stage: string | null; offline: boolean };
+  submissions: JobSubmission[];
+}
+
+export interface Overview {
+  counts: { assignments: number; batches: number; submissions: number };
+  status_counts: Partial<Record<SubmissionStatus, number>>;
+  flag_counts: Record<string, number>;
+  test_status_counts: Partial<Record<TestStatus, number>>;
+  average_total: number | null;
+  resolved_count: number;
+  totals: number[];
+  category_rates: { id: string; title: string; rate: number; count: number }[];
+  test_cases: { id: string; title: string }[];
+  matrix: Pick<SubmissionRow, "id" | "group_alias" | "status" | "tests">[];
+  recent_audit: AuditEvent[];
+  active_jobs: Job[];
+}
+
+export interface BatchSummary {
+  id: string;
+  assignment_id: string;
+  created_at: string;
+  submission_count: number;
+  import_errors: { input_index: number; error: string }[];
+  status_counts: Partial<Record<SubmissionStatus, number>>;
+  average_total: number | null;
+  resolved_count: number;
+  active_job: string | null;
+}
+
+export interface ExportFile {
+  name: string;
+  size: number;
+}
+
+export interface BatchDetail extends BatchSummary {
+  submissions: SubmissionRow[];
+  test_cases: { id: string; title: string; tier: string }[];
+  categories: { id: string; title: string; max_score: number }[];
+  draft: boolean;
+  asset_provenance: string;
+  exports: ExportFile[];
+}
+
+export interface Score {
+  id: string;
+  title: string;
+  category: string;
+  max_score: number;
+  suggested_score: number | null;
+  resolved_points: number;
+  teacher_score: number | null;
+  reason: string;
+  evidence_refs: string[];
+  review_status: "NEEDS_REVIEW" | "READY_FOR_REVIEW" | "APPROVED";
+}
+
+export interface TestResult {
+  id: string;
+  title: string;
+  status: TestStatus;
+  attribution: "student" | "adapter" | "upstream" | "infra" | "undetermined";
+  oracle: "deterministic" | "llm_grounded";
+  reason: string;
+  evidence_refs: string[];
+  run_ids: string[];
+  observed: Record<string, unknown>;
+  tier: string;
+}
+
+export interface Citation {
+  artifact: string;
+  start_line: number;
+  end_line: number;
+  excerpt: string;
+}
+
+export interface Finding {
+  criterion_id: string;
+  level: "full" | "mostly" | "partial" | "absent" | "insufficient_evidence";
+  rationale: string;
+  citations: Citation[];
+  checked_artifacts: string[];
+  verified: boolean;
+}
+
+export interface Evidence {
+  id: string;
+  kind: string;
+  path: string;
+  strength: "direct" | "indirect" | "asserted";
+  line_or_section?: string;
+  content_excerpt?: string;
+  test_id?: string;
+  hash?: string;
+}
+
+export interface Criterion {
+  id: string;
+  title: string;
+  points: number;
+  source: "tests" | "finding" | "teacher_only";
+  cases: string[];
+  roles: string[];
+}
+
+export interface Rubric {
+  version: string;
+  draft: boolean;
+  levels: Record<string, number>;
+  categories: {
+    id: string;
+    title: string;
+    max_score: number;
+    items: { id: string; title: string; max_score: number; criteria: Criterion[] }[];
+  }[];
+  optional_records: string[];
+}
+
+export interface SubmissionDetail {
+  submission_id: string;
+  group_alias: string;
+  status: SubmissionStatus;
+  archive_hash: string;
+  config_hash: string | null;
+  draft: boolean;
+  asset_provenance: string | null;
+  scores: Score[];
+  proposed_total: number | null;
+  flags: string[];
+  teacher_tests: TestResult[];
+  student_claims: { artifact: string; strength: string; excerpt: string }[];
+  findings: Finding[];
+  optional_records: Record<string, string>;
+  evidence: Evidence[];
+  reviewer: string | null;
+  personal_adjustments: {
+    student_alias: string;
+    teacher_adjustment: number;
+    actor: string;
+    reason: string;
+  }[];
+  assignment_id: string;
+  batch_ids: string[];
+  rubric: Rubric;
+  test_counts: Partial<Record<TestStatus, number>>;
+  manual_review_reasons: string[];
+  model: string | null;
+  import_error: string | null;
+  pipeline_error: string | null;
+  privacy: string | null;
+  busy: boolean;
+}
+
+export interface ArtifactMeta {
+  alias: string;
+  path: string;
+  role: string;
+  media_type: string;
+  encoding: string | null;
+  extraction_status: string;
+  lines: number;
+  sha256: string;
+}
+
+export interface ArtifactBody {
+  alias: string;
+  role: string;
+  media_type: string;
+  extraction_status: string;
+  text: string | null;
+}
+
+export interface RunResult {
+  id: string;
+  phase?: string;
+  argv: string[];
+  exit_code: number | null;
+  signal: number | null;
+  timed_out: boolean;
+  output_limited: boolean;
+  interaction_error: boolean;
+  infra_error: string | null;
+  stdout: string;
+  stderr: string;
+  transcript: Record<string, unknown>[];
+  duration: number;
+  limits: Record<string, number>;
+  backend: string;
+  toolchain: string;
+  seccomp: boolean;
+}
+
+export interface PlanAction {
+  mode: "cli" | "menu";
+  argv: string[];
+  steps: { send: string; expect: string | null; timeout: number }[];
+  requires: string[];
+  citations: Citation[];
+}
+
+export interface AdapterPlan {
+  targets: { id: string; sources: string[]; std: string; flags: string[]; libs: string[]; citations: Citation[] }[];
+  capabilities: Record<string, PlanAction[]>;
+  extractors: Record<string, { kind: string; pattern: string | null; group: number; path: string | null; column: string | null }>;
+  model_artifact: string | null;
+  unsupported: Record<string, string>;
+  uncertainties: string[];
+}
+
+export interface StageRun {
+  id: string;
+  stage: string;
+  attempt: number;
+  model?: string;
+  prompt_version?: string;
+  started: string;
+  ended: string;
+  outcome: "complete" | "retryable" | "error";
+  error_code?: string;
+  flags: string[];
+}
+
+export interface AssignmentSummary {
+  id: string;
+  created_at: string;
+  config_hash: string;
+  version: string;
+  title: string;
+  asset_provenance: string;
+  draft: boolean;
+  rubric_version: string;
+  suite_version: string;
+  policy_version: string;
+  batch_count: number;
+}
+
+export interface AssignmentDetail extends AssignmentSummary {
+  rubric: Rubric;
+  suite: {
+    version: string;
+    capabilities: string[];
+    probability_abs: number;
+    invalid_rows_policy: string;
+    cases: { id: string; title: string; capability: string; asset: string | null; expected: string; tier: string }[];
+  };
+  policy: Record<string, unknown> & { limits: Record<string, number> };
+  assets: Record<string, string>;
+  spec_hash: string | null;
+}
+
+export interface Doctor {
+  checks: Record<string, boolean | string | null>;
+  models: string[];
+  workspace: string;
+}
+
+const TOKEN_KEY = "grader.token";
+const ACTOR_KEY = "grader.actor";
+
+export const session = {
+  get token() {
+    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+  },
+  set token(value: string) {
+    sessionStorage.setItem(TOKEN_KEY, value);
+  },
+  get actor() {
+    return sessionStorage.getItem(ACTOR_KEY) ?? "";
+  },
+  set actor(value: string) {
+    sessionStorage.setItem(ACTOR_KEY, value);
+  },
+  clear() {
+    sessionStorage.removeItem(TOKEN_KEY);
+  },
+};
+
+// 启动链接把令牌放在 URL 片段里：片段不会发给服务器，也不会进访问日志。
+export function adoptTokenFromUrl() {
+  const match = /(?:^#|&)token=([^&]+)/.exec(window.location.hash);
+  if (match) {
+    session.token = decodeURIComponent(match[1]);
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const UNAUTHORIZED = "grader:unauthorized";
+
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const response = await fetch(`/api/v1${path}`, {
+    ...init,
+    headers: { ...init.headers, Authorization: `Bearer ${session.token}` },
+  });
+  if (response.status === 401) {
+    window.dispatchEvent(new Event(UNAUTHORIZED));
+    throw new ApiError(401, "访问令牌无效或已过期");
+  }
+  if (!response.ok) {
+    let message = `请求失败（${response.status}）`;
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") message = body.detail;
+      else if (Array.isArray(body.detail))
+        message = body.detail.map((d: { msg: string }) => d.msg).join("；");
+    } catch {
+      /* 非 JSON 响应保留默认提示 */
+    }
+    throw new ApiError(response.status, message);
+  }
+  return response;
+}
+
+export async function get<T>(path: string): Promise<T> {
+  return (await request(path)).json();
+}
+
+// 所有写操作都带上操作者代号，后端据此写审计记录。
+export async function post<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
+  const response = await request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, actor: session.actor }),
+  });
+  return response.json();
+}
+
+export async function upload<T>(path: string, form: FormData): Promise<T> {
+  form.set("actor", session.actor);
+  return (await request(path, { method: "POST", body: form })).json();
+}
+
+export async function download(path: string, name: string) {
+  const blob = await (await request(path)).blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
