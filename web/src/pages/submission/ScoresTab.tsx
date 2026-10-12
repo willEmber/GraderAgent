@@ -4,10 +4,10 @@ import { Check, ChevronDown, Lock, PencilLine, UserRoundCheck } from "lucide-rea
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Meter } from "../../components/charts";
-import { Button, ease, ErrorNote, Field, Input, Pill, Tag, Textarea, Tip, useToast } from "../../components/ui";
+import { Button, ease, ErrorNote, Field, Input, Pill, Segmented, Tag, Textarea, Tip, useToast } from "../../components/ui";
 import { type Criterion, post, type Score, type SubmissionDetail } from "../../lib/api";
 import { fmtScore, levelInfo, testStatus } from "../../lib/format";
-import { CitationChip, EvidenceChip, useWorkbenchNav } from "./shared";
+import { awaitsTeacher, CitationChip, EvidenceChip, useWorkbenchNav } from "./shared";
 
 const sourceLabel: Record<Criterion["source"], string> = {
   tests: "运行测试",
@@ -15,7 +15,21 @@ const sourceLabel: Record<Criterion["source"], string> = {
   teacher_only: "教师填写",
 };
 
-export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: string | null }) {
+// 常用的评分原因，点一下即可填入；原因仍然必填并留在操作记录里。
+const QUICK_REASONS = ["结合答辩情况评定", "核对材料后评定", "同意系统建议"];
+
+export function ScoresTab({
+  data,
+  locked,
+  jump,
+  onJumped,
+}: {
+  data: SubmissionDetail;
+  locked: string | null;
+  jump: string | null;
+  onJumped: () => void;
+}) {
+  const toast = useToast();
   const scores = useMemo(() => new Map(data.scores.map((s) => [s.id, s])), [data.scores]);
   const order = useMemo(
     () => data.rubric.categories.flatMap((c) => c.items.map((i) => i.id)).filter((id) => scores.has(id)),
@@ -24,6 +38,34 @@ export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: st
   const [focused, setFocused] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [show, setShow] = useState<"all" | "waiting">("all");
+  const waiting = data.scores.filter(awaitsTeacher);
+  const visible = (id: string) => show === "all" || waiting.some((s) => s.id === id) || id === editing;
+
+  const openItem = (id: string) => {
+    const category = data.scores.find((s) => s.id === id)?.category;
+    if (category) setCollapsed((set) => new Set([...set].filter((c) => c !== category)));
+    setFocused(id);
+    if (!locked) setEditing(id);
+  };
+  useEffect(() => {
+    if (!jump) return;
+    openItem(jump);
+    onJumped();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jump]);
+
+  // 保存后接着打开下一个待评项目；都评完时提示可以确认成绩。
+  const afterSave = (id: string, updated: SubmissionDetail) => {
+    const rest = updated.scores.filter(awaitsTeacher);
+    const next = rest.find((s) => order.indexOf(s.id) > order.indexOf(id)) ?? rest[0];
+    if (next) openItem(next.id);
+    else {
+      setEditing(null);
+      setShow("all");
+      if (waiting.some((s) => s.id === id)) toast("ok", "待评的项目都处理完了，核对无误后可以点“确认成绩”");
+    }
+  };
 
   // J / K 在子项间移动，E 打开改分；输入框内不拦截。
   useEffect(() => {
@@ -52,7 +94,20 @@ export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: st
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between text-xs text-ink-3">
-        <span>系统建议分会一直保留；教师给的分数单独记录，并留有操作记录。</span>
+        <span className="flex items-center gap-3">
+          {waiting.length > 0 && (
+            <Segmented
+              id="score-show"
+              value={show}
+              onChange={setShow}
+              options={[
+                { id: "all", label: `全部 ${data.scores.length}` },
+                { id: "waiting", label: `等您处理 ${waiting.length}` },
+              ]}
+            />
+          )}
+          系统建议分会一直保留；教师给的分数单独记录，并留有操作记录。
+        </span>
         <span className="flex items-center gap-1.5">
           <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">J</kbd>
           <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">K</kbd> 上下切换
@@ -60,8 +115,10 @@ export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: st
         </span>
       </div>
       {data.rubric.categories.map((category) => {
-        const items = category.items.filter((item) => scores.has(item.id));
-        const values = items.map((item) => scores.get(item.id)!);
+        const all = category.items.filter((item) => scores.has(item.id));
+        const items = all.filter((item) => visible(item.id));
+        if (items.length === 0) return null;
+        const values = all.map((item) => scores.get(item.id)!);
         const resolved = values.every((s) => (s.teacher_score ?? s.suggested_score) !== null);
         const points = values.reduce((sum, s) => sum + (s.teacher_score ?? s.suggested_score ?? s.resolved_points), 0);
         const open = !collapsed.has(category.id);
@@ -115,6 +172,7 @@ export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: st
                         locked={locked}
                         onFocus={() => setFocused(item.id)}
                         onEdit={(value) => setEditing(value ? item.id : null)}
+                        onSaved={(updated) => afterSave(item.id, updated)}
                       />
                     ))}
                   </div>
@@ -137,6 +195,7 @@ function ScoreItem({
   locked,
   onFocus,
   onEdit,
+  onSaved,
 }: {
   data: SubmissionDetail;
   score: Score;
@@ -146,6 +205,7 @@ function ScoreItem({
   locked: string | null;
   onFocus: () => void;
   onEdit: (editing: boolean) => void;
+  onSaved: (updated: SubmissionDetail) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const nav = useWorkbenchNav();
@@ -174,7 +234,7 @@ function ScoreItem({
       ref={ref}
       onClick={onFocus}
       className={clsx(
-        "relative border-b border-line px-5 py-4 transition-colors last:border-b-0",
+        "relative scroll-mb-6 scroll-mt-20 border-b border-line px-5 py-4 transition-colors last:border-b-0",
         focused && "bg-surface-2/60",
       )}
     >
@@ -283,9 +343,11 @@ function ScoreItem({
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.25, ease }}
+            // 表单展开后整项滚入视野，避免落在屏幕下方看不到。
+            onAnimationComplete={() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" })}
             className="overflow-hidden"
           >
-            <ScoreForm submission={data.submission_id} score={score} onClose={() => onEdit(false)} />
+            <ScoreForm submission={data.submission_id} score={score} teacherOnly={teacherOnly} onClose={() => onEdit(false)} onSaved={onSaved} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -322,7 +384,19 @@ function Figure({
   );
 }
 
-function ScoreForm({ submission, score, onClose }: { submission: string; score: Score; onClose: () => void }) {
+function ScoreForm({
+  submission,
+  score,
+  teacherOnly,
+  onClose,
+  onSaved,
+}: {
+  submission: string;
+  score: Score;
+  teacherOnly: boolean;
+  onClose: () => void;
+  onSaved: (updated: SubmissionDetail) => void;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [value, setValue] = useState(String(score.teacher_score ?? score.suggested_score ?? ""));
@@ -337,6 +411,7 @@ function ScoreForm({ submission, score, onClose }: { submission: string; score: 
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       toast("ok", `已记录「${score.title}」教师分 ${number}`);
       onClose();
+      onSaved(updated);
     },
   });
   return (
@@ -366,6 +441,24 @@ function ScoreForm({ submission, score, onClose }: { submission: string; score: 
         <Button type="submit" variant="primary" icon={<Check size={14} />} loading={save.isPending} disabled={!valid || !reason.trim()}>
           保存
         </Button>
+      </div>
+      <div className="col-span-3 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
+        <span>常用原因</span>
+        {QUICK_REASONS.map((text) => (
+          <button
+            key={text}
+            type="button"
+            onClick={() => setReason(text)}
+            className="rounded-md border border-line bg-surface-1 px-1.5 py-0.5 text-ink-2 transition-colors hover:border-accent hover:text-ink"
+          >
+            {text}
+          </button>
+        ))}
+        <span className="ml-auto">
+          教师分是这一项的总分（满分 {score.max_score}）
+          {score.suggested_score === null && score.resolved_points > 0 && `，系统已能确定其中 ${fmtScore(score.resolved_points)} 分`}
+          {teacherOnly && "，含答辩与现场表现"}
+        </span>
       </div>
       {save.error && <div className="col-span-3"><ErrorNote error={save.error} /></div>}
     </form>

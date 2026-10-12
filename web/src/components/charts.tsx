@@ -223,7 +223,7 @@ export function StackedBar({
   segments,
   height = 10,
 }: {
-  segments: { key: string; label: string; value: number; tone: Tone }[];
+  segments: { key: string; label: string; value: number; tone: Tone; to?: string }[];
   height?: number;
 }) {
   const total = segments.reduce((sum, s) => sum + s.value, 0);
@@ -245,13 +245,23 @@ export function StackedBar({
         ))}
       </div>
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
-        {segments.map((segment) => (
-          <span key={segment.key} className="flex items-center gap-1.5 text-xs text-ink-2">
-            <span className="size-2 rounded-[3px]" style={{ background: toneVar[segment.tone] }} />
-            {segment.label}
-            <span className="num text-ink">{segment.value}</span>
-          </span>
-        ))}
+        {segments.map((segment) => {
+          const body = (
+            <>
+              <span className="size-2 rounded-[3px]" style={{ background: toneVar[segment.tone] }} />
+              {segment.label}
+              <span className="num text-ink">{segment.value}</span>
+            </>
+          );
+          // 带链接且有数量的图例可以点进对应的列表。
+          return segment.to && segment.value > 0 ? (
+            <Link key={segment.key} to={segment.to} className="flex items-center gap-1.5 text-xs text-ink-2 underline-offset-2 hover:text-accent hover:underline">
+              {body}
+            </Link>
+          ) : (
+            <span key={segment.key} className="flex items-center gap-1.5 text-xs text-ink-2">{body}</span>
+          );
+        })}
       </div>
     </div>
   );

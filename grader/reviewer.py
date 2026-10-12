@@ -14,6 +14,12 @@ def get_scores(store: Store, submission: str) -> list[Score]:
     return [Score.model_validate(s) for s in record.get("scores", [])]
 
 
+def open_status(record: dict, scores: list[Score]) -> str:
+    # Same rule as the pipeline: a flag or an item still waiting for the teacher keeps it open.
+    waiting = any(s.review_status == "NEEDS_REVIEW" and s.teacher_score is None for s in scores)
+    return "NEEDS_REVIEW" if record.get("flags") or waiting else "READY_FOR_REVIEW"
+
+
 def set_score(store: Store, submission: str, item: str, value: float, actor: str, reason: str):
     if not actor.strip() or not reason.strip():
         raise ValueError("review requires actor and reason")
@@ -30,7 +36,7 @@ def set_score(store: Store, submission: str, item: str, value: float, actor: str
     record.update(
         scores=[s.model_dump(mode="json") for s in scores],
         proposed_total=total(scores),
-        status="NEEDS_REVIEW",
+        status=open_status(record, scores),
     )
     # Score mutation and its audit event form one transaction.
     with store.engine.begin() as conn:
@@ -101,9 +107,9 @@ def return_submission(store: Store, submission: str, actor: str, reason: str):
         raise ValueError("actor and reason required")
     record = store.get("submission", submission)["data"]
     before = record["status"]
-    record["status"] = "NEEDS_REVIEW"
+    record["status"] = open_status(record, get_scores(store, submission))
     store.transition(
-        "submission", submission, record, "review.return", actor, reason, before, "NEEDS_REVIEW"
+        "submission", submission, record, "review.return", actor, reason, before, record["status"]
     )
 
 

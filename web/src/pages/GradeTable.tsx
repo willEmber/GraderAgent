@@ -6,10 +6,18 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Meter } from "../components/charts";
 import { Card, ease, Empty, ErrorNote, Pill, Skeleton, Tip } from "../components/ui";
-import { get, type GradeItem, type GradeRow, type GradeSheet } from "../lib/api";
+import { get, type GradeItem, type GradeRow, type GradeSheet, type SubmissionStatus } from "../lib/api";
 import { fmtScore, levelInfo, submissionStatus, testStatus } from "../lib/format";
 
-const COLUMNS = "grid-cols-[56px_176px_repeat(5,minmax(0,1fr))_104px_96px_28px]";
+const COLUMNS = "grid-cols-[56px_176px_repeat(5,minmax(0,1fr))_104px_104px_28px]";
+// 状态标签直接通向这份作业的评阅页，提示里说明进去能做什么。
+const ENTER: Record<SubmissionStatus, string> = {
+  IMPORTED: "查看这份作业",
+  NEEDS_REVIEW: "去评阅：查看依据并给未评的项目评分",
+  READY_FOR_REVIEW: "去确认：核对分数并确认成绩",
+  APPROVED: "查看已确认的成绩",
+  EXPORTED: "查看已导出的成绩",
+};
 
 /** 成绩表：按总分排名，逐部分列出得分；展开一行可看每个评分项的得分与评价。 */
 export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKey: unknown }) {
@@ -92,12 +100,11 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
 
           {rows.map((row) => (
             <motion.div key={row.id} layout transition={{ duration: 0.35, ease }} className="border-t border-line">
-              <button
+              <div
                 role="row"
-                aria-expanded={open === row.id}
                 onClick={() => setOpen(open === row.id ? null : row.id)}
                 className={clsx(
-                  "grid w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-surface-2",
+                  "grid w-full cursor-pointer items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-surface-2",
                   COLUMNS,
                   open === row.id && "bg-surface-2",
                 )}
@@ -141,10 +148,26 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
                   )}
                 </span>
                 <span>
-                  <Pill tone={submissionStatus[row.status].tone}>{submissionStatus[row.status].label}</Pill>
+                  <Tip label={ENTER[row.status]}>
+                    <Link
+                      to={`/submissions/${row.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`${row.label}：${ENTER[row.status]}`}
+                      className="group/enter inline-flex items-center gap-1 rounded-full text-ink-3 hover:text-accent"
+                    >
+                      <Pill tone={submissionStatus[row.status].tone}>{submissionStatus[row.status].label}</Pill>
+                      <ArrowUpRight size={13} className="transition-transform group-hover/enter:-translate-y-0.5 group-hover/enter:translate-x-0.5" />
+                    </Link>
+                  </Tip>
                 </span>
-                <ChevronDown size={15} className={clsx("text-ink-3 transition-transform", open === row.id && "rotate-180")} />
-              </button>
+                <button
+                  aria-expanded={open === row.id}
+                  aria-label={open === row.id ? "收起各部分得分" : "展开各部分得分"}
+                  className="grid size-6 place-items-center rounded-md text-ink-3 hover:text-ink"
+                >
+                  <ChevronDown size={15} className={clsx("transition-transform", open === row.id && "rotate-180")} />
+                </button>
+              </div>
               <AnimatePresence initial={false}>
                 {open === row.id && (
                   <motion.div

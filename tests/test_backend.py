@@ -251,6 +251,8 @@ def test_review_audit_export_and_automatic_score_preserved(course, tmp_path):
     assert changed["suggested_score"] == 60 and changed["teacher_score"] == 80
     audit = store.list("audit_event", submission)[-1]["data"]
     assert audit["before"]["suggested_score"] == 60 and audit["after"]["teacher_score"] == 80
+    # Nothing is left for the teacher to score, so the submission only awaits confirmation.
+    assert store.get("submission", submission)["data"]["status"] == "READY_FOR_REVIEW"
     approve(store, submission, "Teacher")
     path = export_batch(store, batch)
     assert (path / "grades.csv").read_bytes().startswith(b"\xef\xbb\xbf")
@@ -259,6 +261,11 @@ def test_review_audit_export_and_automatic_score_preserved(course, tmp_path):
     with pytest.raises(ValueError):
         set_score(store, submission, "one", 90, "Teacher", "new")
     return_submission(store, submission, "Teacher", "重评")
+    assert store.get("submission", submission)["data"]["status"] == "READY_FOR_REVIEW"
+    # A flag keeps the submission open however many items the teacher has scored.
+    flagged = store.get("submission", submission)["data"] | {"flags": ["BUILD_FAILED"]}
+    store.update("submission", submission, flagged)
+    set_score(store, submission, "one", 90, "Teacher", "new")
     assert store.get("submission", submission)["data"]["status"] == "NEEDS_REVIEW"
 
 

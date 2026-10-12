@@ -20,7 +20,8 @@ import {
 
 import { GradeTable } from "./GradeTable";
 
-type Filter = "ALL" | "PENDING" | "DONE" | "FLAGGED";
+type Filter = "ALL" | "PENDING" | "DONE" | "FLAGGED" | SubmissionStatus;
+const FILTERS: string[] = ["PENDING", "DONE", "FLAGGED", ...Object.keys(submissionStatus)];
 
 const HOMEWORK = ["batch", "current"];
 const LOCKED = ["APPROVED", "EXPORTED"];
@@ -35,9 +36,13 @@ export function HomeworkPage() {
   const [uploading, setUploading] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [doomed, setDoomed] = useState<SubmissionRow[]>([]);
-  const [filter, setFilter] = useState<Filter>("ALL");
   const [params, setParams] = useSearchParams();
   const chosen = params.get("view");
+  // 筛选条件放在地址里，总览页的统计数字可以直接链到筛好的列表。
+  const wanted = params.get("filter") ?? "";
+  const filter: Filter = FILTERS.includes(wanted) ? (wanted as Filter) : "ALL";
+  const setFilter = (next: Filter) =>
+    setParams({ view: "list", ...(next === "ALL" ? {} : { filter: next }) }, { replace: true });
 
   const home = useQuery({ queryKey: HOMEWORK, queryFn: () => get<Homework>("/homework") });
   const batch = home.data?.batch ?? null;
@@ -71,6 +76,7 @@ export function HomeworkPage() {
     if (filter === "PENDING") return all.filter((s) => !LOCKED.includes(s.status));
     if (filter === "DONE") return all.filter((s) => LOCKED.includes(s.status));
     if (filter === "FLAGGED") return all.filter((s) => s.flags.length);
+    if (filter !== "ALL") return all.filter((s) => s.status === filter);
     return all;
   }, [batch, filter]);
 
@@ -241,6 +247,9 @@ export function HomeworkPage() {
                 { id: "PENDING", label: `待处理 ${pendingApproval.length}` },
                 { id: "DONE", label: "已确认" },
                 { id: "FLAGGED", label: "需留意" },
+                ...(filter in submissionStatus
+                  ? [{ id: filter, label: `${submissionStatus[filter as SubmissionStatus].label} ${rows.length}` }]
+                  : []),
               ]}
             />
           }

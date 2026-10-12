@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BadgeCheck, Loader2, Pencil, Plus, Undo2, UsersRound, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BadgeCheck, Loader2, Pencil, PencilLine, Plus, Undo2, UsersRound, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -11,12 +11,18 @@ import { get, post, type SubmissionDetail, type TestStatus } from "../lib/api";
 import { flagOf, fmtScore, modelLabel, submissionStatus, testStatus } from "../lib/format";
 import { EvidenceTab, HistoryTab, MaterialsTab, PlanTab } from "./submission/OtherTabs";
 import { ScoresTab } from "./submission/ScoresTab";
-import { type TabId, useWorkbenchNav } from "./submission/shared";
+import { awaitsTeacher, type TabId, useWorkbenchNav } from "./submission/shared";
 import { TestsTab } from "./submission/TestsTab";
 
 export function SubmissionPage() {
   const { id = "" } = useParams();
   const nav = useWorkbenchNav();
+  // 从顶部直达某个评分项：切到评分页签，定位并打开它的评分表单。
+  const [jump, setJump] = useState<string | null>(null);
+  const goScore = (item: string) => {
+    if (nav.tab !== "scores") nav.setTab("scores");
+    setJump(item);
+  };
   const { data, error } = useQuery({
     queryKey: ["submission", id],
     queryFn: () => get<SubmissionDetail>(`/submissions/${id}`),
@@ -48,7 +54,7 @@ export function SubmissionPage() {
       <Link to="/homework" className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
         <ArrowLeft size={13} /> 返回作业管理
       </Link>
-      <Summary data={data} locked={locked} approved={approved} />
+      <Summary data={data} locked={locked} approved={approved} onScore={goScore} />
       <div className="mt-6">
         <Tabs id="workbench" tabs={tabs} value={nav.tab} onChange={nav.setTab} />
       </div>
@@ -61,7 +67,7 @@ export function SubmissionPage() {
           transition={{ duration: 0.2, ease }}
           className="mt-5"
         >
-          {nav.tab === "scores" && <ScoresTab data={data} locked={locked} />}
+          {nav.tab === "scores" && <ScoresTab data={data} locked={locked} jump={jump} onJumped={() => setJump(null)} />}
           {nav.tab === "tests" && <TestsTab data={data} />}
           {nav.tab === "evidence" && <EvidenceTab data={data} />}
           {nav.tab === "materials" && <MaterialsTab data={data} />}
@@ -80,7 +86,17 @@ function plainReason(reason: string): string {
   return reason.replace(/^(\S+) (REVIEW|NOT_RUN|INFRA_ERROR)：/, (_, id, status: TestStatus) => `测试 ${id} ${testStatus[status].label}：`);
 }
 
-function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: string | null; approved: boolean }) {
+function Summary({
+  data,
+  locked,
+  approved,
+  onScore,
+}: {
+  data: SubmissionDetail;
+  locked: string | null;
+  approved: boolean;
+  onScore: (item: string) => void;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [returning, setReturning] = useState(false);
@@ -88,7 +104,9 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
   const [roster, setRoster] = useState(false);
   const status = submissionStatus[data.status];
   const unresolved = data.scores.filter((s) => (s.teacher_score ?? s.suggested_score) === null);
-  const mustReview = data.scores.filter((s) => s.review_status === "NEEDS_REVIEW" && s.teacher_score === null);
+  const waiting = data.scores.filter(awaitsTeacher);
+  // 待评项目已单独列成可点的入口，同一件事的文字提醒不再重复。
+  const otherReasons = data.manual_review_reasons.filter((reason) => !waiting.some((s) => reason.startsWith(s.title)));
   const resolvedPoints = data.scores.reduce((sum, s) => sum + (s.teacher_score ?? s.suggested_score ?? s.resolved_points), 0);
 
   const refresh = (updated: SubmissionDetail) => {
@@ -117,7 +135,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
       ? "还没有批改结果"
       : null;
   // 未评的项目只作提醒，不妨碍确认成绩。
-  const reminder = mustReview.length ? `还有 ${mustReview.length} 项建议教师看一下` : null;
+  const reminder = waiting.length ? `还有 ${waiting.length} 项等教师评分或核对` : null;
 
   return (
     <Card rise={false} className="relative overflow-hidden">
@@ -172,11 +190,17 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
                 撤销确认
               </Button>
             ) : (
+              <>
+              {waiting.length > 0 && !locked && (
+                <Button className="w-full" variant="primary" icon={<PencilLine size={15} />} onClick={() => onScore(waiting[0].id)}>
+                  去评分 · 还有 {waiting.length} 项
+                </Button>
+              )}
               <Tip label={blocker ?? reminder ?? "各项分数无误后，确认为正式成绩"}>
                 <span className="block">
                   <Button
                     className="w-full"
-                    variant="primary"
+                    variant={waiting.length > 0 && !locked ? "secondary" : "primary"}
                     icon={<BadgeCheck size={15} />}
                     disabled={Boolean(blocker)}
                     loading={approve.isPending}
@@ -186,6 +210,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
                   </Button>
                 </span>
               </Tip>
+              </>
             )}
             <Button className="w-full" variant="ghost" icon={<UsersRound size={15} />} onClick={() => setPersonal(true)}>
               个人调整分
@@ -208,13 +233,25 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
         </div>
       </div>
 
-      {(data.manual_review_reasons.length > 0 || data.import_error || data.pipeline_error) && !approved && (
+      {(waiting.length > 0 || otherReasons.length > 0 || data.import_error || data.pipeline_error) && !approved && (
         <div className="border-t border-line bg-surface-2/50 px-6 py-3">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
-            <span className="font-medium text-ink-2">提醒</span>
+            <span className="font-medium text-ink-2">{waiting.length > 0 ? "等您处理" : "提醒"}</span>
+            {waiting.map((score) => (
+              <button
+                key={score.id}
+                disabled={Boolean(locked)}
+                onClick={() => onScore(score.id)}
+                className="group inline-flex items-center gap-1.5 rounded-md border border-warn/40 bg-warn/10 px-2 py-1 font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft disabled:opacity-60"
+              >
+                {score.title}
+                <span className="font-normal text-ink-2">· {score.suggested_score === null ? "去评分" : "去核对"}</span>
+                <ArrowRight size={12} className="text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-accent" />
+              </button>
+            ))}
             {data.import_error && <Tag>压缩包没有通过安全检查，未能导入</Tag>}
             {data.pipeline_error && <Tag>这份作业没有处理完，可以重新批改</Tag>}
-            {data.manual_review_reasons.map((reason) => <Tag key={reason}>{plainReason(reason)}</Tag>)}
+            {otherReasons.map((reason) => <Tag key={reason}>{plainReason(reason)}</Tag>)}
           </div>
         </div>
       )}

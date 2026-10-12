@@ -8,6 +8,8 @@ import { Button, Card, Empty, ErrorNote, Page, PageHeader, Pill, Skeleton, Stagg
 import { get, type Overview as OverviewData, type SubmissionStatus, type TestStatus } from "../lib/api";
 import { flagOf, submissionStatus, testStatus } from "../lib/format";
 
+const STAT_LINK = "block rounded-[14px] transition-colors hover:bg-surface-2";
+
 export function Overview() {
   const { data, error } = useQuery({
     queryKey: ["overview"],
@@ -71,20 +73,24 @@ export function Overview() {
             />
           </Card>
           <Card className="col-span-3">
+            <Link to="/homework?view=list&filter=PENDING" className={STAT_LINK} title="查看这些作业">
             <Stat
               label="待教师处理"
               value={<CountUp value={status("NEEDS_REVIEW") + status("READY_FOR_REVIEW")} />}
               sub={`其中 ${status("READY_FOR_REVIEW")} 份只差确认`}
               icon={<Hourglass size={16} />}
             />
+            </Link>
           </Card>
           <Card className="col-span-3">
+            <Link to="/homework?view=list&filter=DONE" className={STAT_LINK} title="查看这些作业">
             <Stat
               label="已确认成绩"
               value={<CountUp value={status("APPROVED") + status("EXPORTED")} />}
               sub={`已导出 ${status("EXPORTED")} 份`}
               icon={<CheckCircle2 size={16} />}
             />
+            </Link>
           </Card>
           <Card className="col-span-3">
             <Stat
@@ -129,6 +135,7 @@ export function Overview() {
                     label: submissionStatus[key].label,
                     value: status(key),
                     tone: submissionStatus[key].tone,
+                    to: `/homework?view=list&filter=${key}`,
                   }))}
                 />
               </div>
@@ -139,13 +146,13 @@ export function Overview() {
                 {flags.map(([flag, count]) => {
                   const info = flagOf(flag);
                   return (
-                    <div key={flag} className="flex items-start justify-between gap-3">
+                    <Link key={flag} to="/homework?view=list&filter=FLAGGED" className="-mx-2 flex items-start justify-between gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-surface-2">
                       <div className="min-w-0">
                         <Pill tone={info.tone}>{info.label}</Pill>
                         <div className="mt-1 text-xs text-ink-3">{info.note}</div>
                       </div>
                       <span className="num text-lg font-semibold">{count}</span>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>

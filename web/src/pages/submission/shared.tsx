@@ -1,8 +1,12 @@
 import { FileCode2, TerminalSquare } from "lucide-react";
 import { useSearchParams } from "react-router";
-import type { Citation, Evidence } from "../../lib/api";
+import type { Citation, Evidence, Score } from "../../lib/api";
 
 export type TabId = "scores" | "tests" | "evidence" | "materials" | "plan" | "history";
+
+/** 还要教师动手的评分项：没有分数，或系统建议教师核对，且教师尚未给分。 */
+export const awaitsTeacher = (score: Score) =>
+  score.teacher_score === null && (score.suggested_score === null || score.review_status === "NEEDS_REVIEW");
 
 /** 工作台内的跳转都落在 URL 查询参数上，便于回退与分享定位。 */
 export function useWorkbenchNav() {
