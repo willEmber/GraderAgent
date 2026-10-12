@@ -4,30 +4,52 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 仓库现状
 
-本仓库目前**只有两份文档、两份学生提交样例和一个 `.env`，批改系统本身的代码、构建配置和测试都还没有**。`.env` 和 `references/` 已在 `.gitignore` 中，不入库；两份学生样例完整入库（含真实姓名与预编译 `.exe`），远程仓库须保持私有：
+批改后端（CLI 与服务核心）已实现并入库，前端、Web/API 尚未编写。`.env`、`references/`、`workspace/` 已在 `.gitignore` 中，不入库；两份学生样例完整入库（含真实姓名与预编译 `.exe`），远程仓库须保持私有。
 
+代码与配置：
+
+- `grader/`：后端包，模块划分见“架构”一节。
+- `configs/course/`：本课程的 `assignment.yaml`、`rubric.yaml`、`tests.yaml`、`policy.yaml`（均带 `draft: true`）和 `teacher_assets/`。后者是本项目生成的**合成开发资产**，不是教师金标准。
+- `fixtures/synthetic/engine.c`：合成提交的母版，pytest 在临时目录由它派生各类变体；不是课程参考实现。
+- `tests/`、`scripts/`：pytest 用例，以及两个针对真实样例的验证脚本。
+- `workspace/`：运行时工作区（SQLite、原包归档、抽取树、草稿与导出），默认在仓库根目录，可用顶层选项 `--workspace PATH` 改到别处。
+
+文档与输入材料：
+
+- `README.md`：后端用法、已确认的开发口径、隐私与运行边界、尚未完成的工作清单。
 - `C 语言综合实践作业智能批改系统——需求与技术方案说明书.md`：待开发系统的需求与技术方案（V1.0，2026-10-12），是开发的主要依据。下文以“说明书 §N”引用。
 - `高级语言程序设计_小型恶意代码识别器_综合实践作业任务书.docx`：课程原始任务书，即学生拿到的作业要求，对评分大类、必做范围、最低测试具有约束力。读取正文可用：
   `unzip -p <文件>.docx word/document.xml | sed -e 's/<\/w:p>/\n/g' -e 's/<[^>]*>//g'`
 - `学生1_小型恶意代码识别器/`、`学生2_实验报告和数据/`：两份已解压的真实学生提交，用作适配能力的基准样例，详见下一节。
-- `设计方案.md`：依据说明书制定的总体设计方案（D1.0 草案），含选型结论、组件设计、沙箱与测试机制、里程碑。实现时以它为蓝图，需求冲突时以说明书为准。
+- `设计方案.md`：依据说明书制定的总体设计方案（D1.0 草案），含选型结论、组件设计、沙箱与测试机制、里程碑。实现以它为蓝图，需求冲突时以说明书为准。其 §3.1 画的是按子包划分的目录，实际实现是 `grader/` 下的单文件模块。
 - `references/`：说明书 §12 列出的六个开源项目的浅克隆，**只供阅读，不是本系统代码，不运行其中内容**；`CodeJury` 为 AGPL-3.0，不得复制其代码。已加入 `.gitignore`。
 - `.env`：LLM Provider 配置，键为 `BASE_URL`、`API_KEY`、`MODEL_NAME`。含密钥，已加入 `.gitignore`；不得打印其值，也不得让它进入沙箱环境变量或挂载目录。
 
-因此不存在现成的 build / lint / test 命令。搭建工程骨架后，请把实际命令补充到本文件。
+## 常用命令
 
-### 已实现的后端（2026-10-12）
-
-工程入口为 `grader/`，使用 `pyproject.toml`、`uv.lock` 和 Python 3.13。当前不编写前端。
+用 uv 管理，`.python-version` 固定 3.13（`pyproject.toml` 声明 `>=3.11`，ruff 目标为 `py311`）。系统依赖为 GCC、bubblewrap、libseccomp，须以普通用户运行并允许建立用户/PID/网络命名空间。
 
 - 环境：`uv sync`
-- CLI：`uv run grader --help`；配置初始化/校验/冻结：`uv run grader assignment init|validate|freeze configs/course`
-- 自检：`uv run grader doctor --llm`
-- 测试：`uv run pytest -q`（沙箱测试需命名空间权限，否则明确跳过）
+- 自检：`uv run grader doctor`；连同 LLM 服务一起检查加 `--llm`
+- 测试：`uv run pytest -q`；单个用例 `uv run pytest tests/test_security.py -k <关键字>`。标记 `sandbox` 的用例需要命名空间权限，否则明确跳过。pytest 不调用真实 LLM（`live` 标记已在 `pyproject.toml` 声明，目前没有用例使用）。
 - 检查：`uv run ruff check grader tests scripts`；`uv run ruff format --check grader tests scripts`
-- 两份真实样例可重复执行验证：`uv run python scripts/check_samples.py`，其接口录制仅限回归夹具，后端不写死样例接口。
+- CLI：`uv run grader --help`，子命令为 `assignment init|validate|freeze`、`batch create|run|status`、`submission show`、`review show|set|approve|return|personal`、`export`、`doctor`。一次完整批改的命令序列见 `README.md`。
+- 重跑：`batch run` 对同一冻结输入复用已成功的阶段；`--force` 或 `--from-stage <index|interpret|execute|review|score>` 创建新的执行记录。`--offline` 不调 LLM，`--replay FILE.json` 使用录制的响应。
+- 真实样例回归（录制的适配夹具，不调 LLM）：`uv run python scripts/check_samples.py`
+- 真实样例实时批改（调用 `.env` 中的 LLM）：`uv run python scripts/validate_full_grading.py [--from-stage review]`
 
-详见 `README.md`。教师资产缺失时使用标注为合成开发数据的测试资产；评分草稿已获准用于实现；拒绝整文件和跳过非法行并提示均接受；学生材料获准先匿名化再调用 `.env` 服务。`MODEL_NAME` 可以包含逗号分隔的模型候选。
+在受限的开发工具里 uv 默认缓存目录不可写时，加 `UV_CACHE_DIR=/tmp/grader-uv-cache`。
+
+## 已确认的开发口径
+
+以下事项已获用户确认，不必再问；细节见 `README.md`：
+
+- 教师资产缺失时使用标注为合成开发数据的测试资产，不得冒充教师金标准。
+- 说明书 §8.1 的评分草稿获准用于实现，配置保留 `draft: true`。
+- 学生程序遇到非法行时，拒绝整文件，或跳过并明确提示，两种都接受。
+- 学生材料获准先匿名化再发往 `.env` 配置的 LLM 服务。
+- `MODEL_NAME` 可以是逗号分隔的候选列表，服务报告模型不可用或超时时依次尝试。
+- 样例的接口录制只存在于回归脚本，后端不为这两份样例的接口设默认规则。
 
 ## 学生提交样例
 
@@ -50,7 +72,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 两份的 `#define MAX_SAMPLES 512` 相同只是巧合，不构成容量常量的要求。
 - 学生1 的报告文件名含真实姓名：发往 LLM 的内容、日志、测试夹具和导出示例里都要用匿名编号替代。
 - 目录名和大量文件名是中文，路径处理不能假设 ASCII。
-- 说明书 M0 要求的基准样例库除匿名样例外，还需要至少 5 种结构不同的合成提交；目前只有这两份，尚无教师制作的金标准评分。
+- 说明书 M0 要求的基准样例库除匿名样例外，还需要至少 5 种结构不同的合成提交：这部分由 pytest 从 `fixtures/synthetic/engine.c` 在临时目录派生（CLI、纯菜单、多文件、编译失败、无入口、GBK/平台依赖、注入、恶意包等），预期行为见 `fixtures/README.md`。它们是后端行为标准，仍无教师制作的金标准评分。
 
 ## 要开发的是什么
 
@@ -58,26 +80,38 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 主要用户是教师和助教；MVP 不做学生端。
 
-## 计划中的架构（说明书 §6、§9）
+## 架构
 
-技术选型建议：Python 3.11+ 做编排、文档解析与 Rubric；C11/GCC 沙箱；SQLite（MVP）；FastAPI 为可选管理 API；LLM Provider 可替换。先做 CLI 与服务核心，图形管理端属于 P1。说明书 §12 的三种选型方案（fork LLM Assignment Grader / 自建 / webtech Autograder）尚未定案，需先做 POC。
+选型已定：设计方案 §0 采用方案 B（自建 Python 核心 + 独立沙箱 Worker），不 fork 任何参考项目。技术栈为 Python、typer、pydantic、SQLAlchemy + SQLite、httpx（OpenAI 兼容接口）、bubblewrap + seccomp 沙箱、C11/GCC。图形管理端与管理 API 属于 P1，尚未开始。
 
 流水线按“确定性组件”与“LLM 组件”划分，这是整个设计的核心边界：
 
-| 组件 | 性质 | 职责 |
-|---|---|---|
-| Importer & Indexer | 确定性 | 安全解压、哈希、文件树与类型识别 |
-| Project Interpreter Agent | LLM | 找入口、构建方式、菜单/CLI 操作路径，输出结构化适配计划 |
-| Sandbox Build & Test Worker | 确定性 | 只执行经策略层校验的计划；唯一运行不可信代码的地方 |
-| Code Review / Document Evidence Agent | LLM | 源码、报告、AI 记录、Bug 修复证据的交叉审查 |
-| Scoring Engine | 确定性 | 按冻结 Rubric 汇总分数与待复核标记 |
-| Reviewer UI / Exporter | 确定性 | 教师覆分、审计、报告与 CSV 导出 |
+| 组件 | 性质 | 模块 | 职责 |
+|---|---|---|---|
+| Importer | 确定性 | `importer.py` | 安全解压、原包归档、哈希 |
+| Indexer | 确定性 | `indexer.py` | 文件树与类型识别、编码探测、DOCX/PDF/CSV/源码抽取、匿名化 |
+| Project Interpreter | LLM | `interpreter.py` | 找入口、构建方式、菜单/CLI 操作路径，输出结构化 `AdapterPlan`；校准失败时修复输出提取器 |
+| Policy | 确定性 | `policy.py` | 校验适配计划，白名单之外一律拒绝 |
+| Sandbox Worker | 确定性 | `sandbox.py`、`testing.py` | 只执行经策略层校验的计划；唯一运行不可信代码的地方。含编译、PTY 驱动、能力校准、CORE 用例与判定器 |
+| Evidence Review | LLM | `review.py`、`evidence.py` | 源码、报告、AI 记录、Bug 修复证据的交叉审查；引文由程序回查 |
+| Scoring Engine | 确定性 | `scoring.py` | 按冻结 Rubric 汇总分数与待复核标记 |
+| 复核与导出 | 确定性 | `reviewer.py`、`exporter.py` | 教师覆分、批准/退回、个人调整、审计、报告与 CSV 导出 |
 
-MVP 不要求拆成多个 LLM 进程，单一 LLM 加若干职责明确的阶段即可。
+其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
 
-每份提交的状态机：`IMPORTED → INDEXED → ANALYZED → BUILD_ATTEMPTED → TESTED → EVIDENCE_REVIEWED → SCORED_DRAFT → NEEDS_REVIEW / READY_FOR_REVIEW → APPROVED → EXPORTED`，异常分支为 `UNSAFE_ARCHIVE`、`MISSING_SOURCE`、`BUILD_FAILED`、`ADAPTER_BLOCKED`、`EXECUTION_TIMEOUT`、`INFRA_ERROR`、`LLM_ERROR`。
+`pipeline.py` 中每份提交依次经过五个阶段：`index → interpret → execute → review → score`，阶段结果按输入摘要缓存。批次内串行推进。
 
-领域对象（§9.2）：`Assignment`、`Submission`、`StudentContribution`、`Artifact`、`RunAttempt`、`TestResult`、`RubricScore`、`AuditEvent`。参考 API 与输出 JSON 见 §9.3。
+状态的实际建模与说明书 §6 的长状态机不同，改动相关代码前要先了解：
+
+- 提交的 `status` 只取 `IMPORTED`、`NEEDS_REVIEW`、`READY_FOR_REVIEW`、`APPROVED`、`EXPORTED`；中间进度由阶段记录体现，没有 `INDEXED`、`ANALYZED` 之类的状态值。
+- 异常分支记在提交的 `flags` 里而不是 `status`：`UNSAFE_ARCHIVE`、`MISSING_SOURCE`、`BUILD_FAILED`、`ADAPTER_BLOCKED`、`INFRA_ERROR`、`LLM_ERROR`，以及实现新增的 `PLATFORM_DEPENDENCY`（依赖 Windows 平台 API，不自动扣分）。只要有任一标记或任一子项待复核，状态即为 `NEEDS_REVIEW`。
+- 说明书列出的 `EXECUTION_TIMEOUT` 没有对应标记，超时记在 `RunResult.timed_out` 上。
+- 测试状态为 `domain.Status`：`PASS`、`FAIL`、`REVIEW`、`NOT_RUN`、`INFRA_ERROR`。
+- 已 `APPROVED` 或 `EXPORTED` 的提交不能直接重评或改分，须先 `review return`。
+
+存储是若干张结构相同的通用表（`id`、`parent_id`、`created_at`、JSON `data`），领域对象以 pydantic 模型序列化进 `data`，不是说明书 §9.2 那样一对象一表。
+
+尚未实现（完整清单见 `README.md` 末段）：Docker 沙箱后端、批次并发、名册管理与实名导出、任务书冻结入口、Web/API、学生辅助 bug 程序的独立复跑、cgroup 配额与保留期限配置。
 
 ## 不可妥协的设计约束
 
