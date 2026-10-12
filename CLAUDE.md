@@ -16,6 +16,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 因此不存在现成的 build / lint / test 命令。搭建工程骨架后，请把实际命令补充到本文件。
 
+### 已实现的后端（2026-10-12）
+
+工程入口为 `grader/`，使用 `pyproject.toml`、`uv.lock` 和 Python 3.13。当前不编写前端。
+
+- 环境：`uv sync`
+- CLI：`uv run grader --help`；配置初始化/校验/冻结：`uv run grader assignment init|validate|freeze configs/course`
+- 自检：`uv run grader doctor --llm`
+- 测试：`uv run pytest -q`（沙箱测试需命名空间权限，否则明确跳过）
+- 检查：`uv run ruff check grader tests scripts`；`uv run ruff format --check grader tests scripts`
+- 两份真实样例可重复执行验证：`uv run python scripts/check_samples.py`，其接口录制仅限回归夹具，后端不写死样例接口。
+
+详见 `README.md`。教师资产缺失时使用标注为合成开发数据的测试资产；评分草稿已获准用于实现；拒绝整文件和跳过非法行并提示均接受；学生材料获准先匿名化再调用 `.env` 服务。`MODEL_NAME` 可以包含逗号分隔的模型候选。
+
 ## 学生提交样例
 
 两份样例完成的是同一份作业，但结构和接口差异很大，正好用来检验“不写死实现方式”。它们是**被批改的输入，不是本系统的代码**：不要修改、整理或重命名其中的文件，也不要把任何一份的约定当成标准。

@@ -1,0 +1,64 @@
+version: core-dev-v1
+capabilities:
+- load_dataset
+- validate
+- load_model
+- train
+- predict_batch
+- predict_without_model
+- save_model
+- quit
+calibration_asset: valid.csv
+prediction_asset: predict_b.csv
+reference_model: reference_model.txt
+probability_abs: 1.0e-06
+invalid_rows_policy: reject_or_skip
+cases:
+- id: CORE-01
+  title: 有效带标签 CSV
+  capability: load_dataset
+  asset: valid.csv
+  expected: count
+  expected_count: 4
+- id: CORE-02
+  title: CSV 路径不存在
+  capability: load_dataset
+  asset: missing.csv
+  expected: reject
+  expected_count: null
+- id: CORE-03
+  title: 空数据集
+  capability: validate
+  asset: empty.csv
+  expected: reject
+  expected_count: null
+- id: CORE-04
+  title: 非法标签 2 与 -1
+  capability: validate
+  asset: invalid_label.csv
+  expected: reject
+  expected_count: null
+- id: CORE-05
+  title: 比例特征越界
+  capability: validate
+  asset: invalid_ratio.csv
+  expected: reject
+  expected_count: null
+- id: CORE-06
+  title: 非数字字段
+  capability: validate
+  asset: nonnumeric.csv
+  expected: reject
+  expected_count: null
+- id: CORE-07
+  title: 模型未加载时预测
+  capability: predict_without_model
+  asset: valid.csv
+  expected: model_unavailable
+  expected_count: null
+- id: CORE-08
+  title: 模型重载后跨数据集预测一致
+  capability: save_model
+  asset: predict_b.csv
+  expected: roundtrip
+  expected_count: null

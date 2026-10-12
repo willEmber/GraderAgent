@@ -4,3 +4,14 @@
 
 # 参考项目浅克隆，只供阅读，不属于本仓库
 references/
+
+# Python 与运行产物
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+workspace/
+.uv-cache/
+*.egg-info/
+dist/

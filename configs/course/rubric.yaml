@@ -1,0 +1,240 @@
+version: rubric-draft-v1
+draft: true
+categories:
+- id: C_DATA
+  title: C 语言基础与数据处理
+  max_score: 25
+  items:
+  - id: CSV_READ
+    title: 文件与 CSV 读取
+    max_score: 8
+    criteria:
+    - id: read_tests
+      title: 文件与 CSV 读取
+      points: 5
+      source: tests
+      cases:
+      - CORE-01
+      - CORE-02
+      roles:
+      - source
+      - report
+    - id: read_code
+      title: 文件与 CSV 读取
+      points: 3
+      source: finding
+      cases: []
+      roles:
+      - source
+      - report
+  - id: STRUCTURE
+    title: 数据结构、函数与数组组织
+    max_score: 7
+    criteria:
+    - id: structure
+      title: 数据结构、函数与数组组织
+      points: 7
+      source: finding
+      cases: []
+      roles:
+      - source
+      - report
+  - id: VALIDATION
+    title: 合法性检查与错误处理
+    max_score: 10
+    criteria:
+    - id: validation_tests
+      title: 合法性检查与错误处理
+      points: 7
+      source: tests
+      cases:
+      - CORE-03
+      - CORE-04
+      - CORE-05
+      - CORE-06
+      roles:
+      - source
+      - report
+    - id: validation_code
+      title: 合法性检查与错误处理
+      points: 3
+      source: finding
+      cases: []
+      roles:
+      - source
+      - report
+- id: PREDICT
+  title: 分类预测与系统集成
+  max_score: 25
+  items:
+  - id: PREDICTION
+    title: 归一化与逻辑回归预测
+    max_score: 9
+    criteria:
+    - id: prediction_code
+      title: 归一化与逻辑回归预测
+      points: 9
+      source: finding
+      cases: []
+      roles:
+      - source
+      - report
+  - id: INTEGRATION
+    title: 交互与结果展示集成
+    max_score: 8
+    criteria:
+    - id: model_guard
+      title: 交互与结果展示集成
+      points: 3
+      source: tests
+      cases:
+      - CORE-07
+      roles:
+      - source
+      - report
+    - id: integration_code
+      title: 交互与结果展示集成
+      points: 5
+      source: finding
+      cases: []
+      roles:
+      - source
+      - report
+  - id: PERSISTENCE
+    title: 保存加载与预测一致性
+    max_score: 8
+    criteria:
+    - id: persistence_tests
+      title: 保存加载与预测一致性
+      points: 5
+      source: tests
+      cases:
+      - CORE-08
+      roles:
+      - source
+      - report
+    - id: persistence_code
+      title: 保存加载与预测一致性
+      points: 3
+      source: finding
+      cases: []
+      roles:
+      - source
+      - report
+- id: AI
+  title: 大模型协作与代码审查
+  max_score: 20
+  items:
+  - id: AI_INTERACTION
+    title: 三类 AI 交互及约束提示
+    max_score: 6
+    criteria:
+    - id: ai_interaction
+      title: 三类 AI 交互及约束提示
+      points: 6
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+  - id: AI_DECISIONS
+    title: AI 建议的理解与取舍
+    max_score: 6
+    criteria:
+    - id: ai_decisions
+      title: AI 建议的理解与取舍
+      points: 6
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+  - id: AI_BUGFIX
+    title: A/B 错误修复证据
+    max_score: 8
+    criteria:
+    - id: ai_bugfix
+      title: A/B 错误修复证据
+      points: 8
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+- id: TESTING
+  title: 测试验证与问题诊断
+  max_score: 20
+  items:
+  - id: TEST_COVERAGE
+    title: 正常与异常测试覆盖
+    max_score: 9
+    criteria:
+    - id: test_coverage
+      title: 正常与异常测试覆盖
+      points: 9
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+  - id: DIAGNOSIS
+    title: 失败复现、定位与回归测试
+    max_score: 11
+    criteria:
+    - id: diagnosis
+      title: 失败复现、定位与回归测试
+      points: 11
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+- id: SAFETY_TEAM
+  title: 安全规范、协作与汇报
+  max_score: 10
+  items:
+  - id: SAFETY
+    title: 数据来源、安全边界与诚信声明
+    max_score: 5
+    criteria:
+    - id: safety
+      title: 数据来源、安全边界与诚信声明
+      points: 5
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+  - id: TEAM_DEFENSE
+    title: 团队分工、材料质量与答辩
+    max_score: 5
+    criteria:
+    - id: team_docs
+      title: 团队分工、材料质量与答辩
+      points: 2
+      source: finding
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+    - id: defense
+      title: 团队分工、材料质量与答辩
+      points: 3
+      source: teacher_only
+      cases: []
+      roles:
+      - report
+      - ai_record
+      - log
+optional_records:
+- independent_training
+- metrics
+- confusion_matrix
+- threshold_analysis

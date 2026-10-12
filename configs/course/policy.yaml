@@ -1,0 +1,19 @@
+version: policy-v1
+max_archive_mb: 200
+max_extracted_mb: 500
+max_file_mb: 100
+max_files: 5000
+max_ratio: 100
+max_depth: 20
+max_nested: 2
+compile_seconds: 30
+limits:
+  wall_seconds: 10.0
+  cpu_seconds: 5
+  memory_mb: 512
+  file_mb: 16
+  output_bytes: 1048576
+  open_files: 64
+llm_attempts: 3
+context_chars: 90000
+adapter_revisions: 2
