@@ -160,6 +160,31 @@
     background-size: 200% 100%;
     animation: shimmer 1.2s linear infinite;
   }
+  /* 首页运行环境：检查中的环绕光弧，就绪后的呼吸光晕 */
+  .orbit {
+    background: conic-gradient(from 0deg, transparent 55%, var(--accent));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    animation: orbit 0.9s linear infinite;
+  }
+  .halo {
+    animation: halo 2.8s ease-out infinite;
+  }
+}
+
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes halo {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 38%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 9px transparent;
+  }
 }
 
 @keyframes shimmer {

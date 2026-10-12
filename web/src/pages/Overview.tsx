@@ -3,6 +3,7 @@ import { ArrowRight, Boxes, CheckCircle2, FileStack, Gauge, Hourglass } from "lu
 import { Link } from "react-router";
 import { CountUp, Meter, StackedBar, Stat, TestLegend, TestMatrix } from "../components/charts";
 import { AuditList } from "../components/AuditList";
+import { SystemStatus } from "../components/SystemStatus";
 import { Button, Card, Empty, ErrorNote, Page, PageHeader, Pill, Skeleton, Stagger } from "../components/ui";
 import { get, type Overview as OverviewData, type SubmissionStatus, type TestStatus } from "../lib/api";
 import { flagOf, submissionStatus, testStatus } from "../lib/format";
@@ -40,6 +41,8 @@ export function Overview() {
           </Link>
         }
       />
+
+      <SystemStatus />
 
       {data.counts.submissions === 0 ? (
         <Card rise={false}>
