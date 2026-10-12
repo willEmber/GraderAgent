@@ -272,14 +272,14 @@ export function TestMatrix({
   rows,
 }: {
   cases: { id: string; title: string }[];
-  rows: { id: string; group_alias: string; tests: Record<string, TestStatus> }[];
+  rows: { id: string; label: string; tests: Record<string, TestStatus> }[];
 }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-separate border-spacing-x-1 border-spacing-y-1 text-xs">
         <thead>
           <tr>
-            <th className="w-16" />
+            <th className="w-28" />
             {cases.map((c) => (
               <th key={c.id} className="pb-1 font-normal text-ink-3">
                 <Tip label={c.title}>
@@ -292,9 +292,9 @@ export function TestMatrix({
         <tbody>
           {rows.map((row, r) => (
             <tr key={row.id}>
-              <th className="pr-2 text-left font-medium">
-                <Link to={`/submissions/${row.id}`} className="num text-ink-2 hover:text-accent">
-                  {row.group_alias}
+              <th className="max-w-28 truncate pr-2 text-left font-medium" title={row.label}>
+                <Link to={`/submissions/${row.id}`} className="text-ink-2 hover:text-accent">
+                  {row.label}
                 </Link>
               </th>
               {cases.map((c, i) => {
@@ -305,7 +305,7 @@ export function TestMatrix({
                     <Tip
                       label={
                         <span>
-                          {row.group_alias} · {c.id} · {info ? info.label : "无记录"}
+                          {row.label} · {c.id} · {info ? info.label : "无记录"}
                           <br />
                           <span className="text-ink-3">{info ? info.hint : c.title}</span>
                         </span>

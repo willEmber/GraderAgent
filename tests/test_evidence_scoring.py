@@ -3,7 +3,7 @@ import json
 from grader.domain import Artifact, Citation, Finding, ReviewResponse, Status
 from grader.domain import TestResult as Result
 from grader.evidence import align_citation, verify_citation, verify_finding
-from grader.indexer import Anonymizer, llm_artifacts
+from grader.indexer import Anonymizer, find_members, llm_artifacts
 from grader.review import review_evidence
 from grader.scoring import score, total
 
@@ -148,6 +148,29 @@ def test_unanalyzed_images_prevent_claiming_absence():
         citations=[Citation(artifact=a.alias, start_line=1, end_line=1, excerpt="first line")],
     )
     assert verify_finding(finding, [a], ["report"]).level == "insufficient_evidence"
+
+
+def test_group_roster_is_read_from_report_layouts():
+    table = find_members(
+        "小组编号 | 7 | 指导教师 | 某教师\n专业班级 | 网安1班 | 实验日期 | 2026\n"
+        "序号 | 姓名 | 学号 | 负责模块 / 个人贡献\n"
+        "1 | 测试甲 | 2026123456 | 训练\n2 | 测试乙 | 2026123457 | 报告\n3 | 【填写】 | 【填写】 | \n"
+        "诚信承诺\n成员姓名 | 负责模块 | 独立完成内容 | 本人确认\n【填写】 | 【填写】 | 【填写】 | 【签名】\n"
+        "姓名 | 测试甲 | 学号 | 2026123456\n组别 |  | 负责模块 | 训练\n"
+    )
+    assert [(m["name"], m["student_id"], m["role"]) for m in table["members"]] == [
+        ("测试甲", "2026123456", "训练"),
+        ("测试乙", "2026123457", "报告"),
+    ]
+    assert (table["group_no"], table["class_name"]) == ("7", "网安1班")
+    markdown = find_members("| 姓名 | 学号 |\n|---|---|\n| 测试甲 | 2026123456 |\n")
+    assert [m["name"] for m in markdown["members"]] == ["测试甲"]
+    inline = find_members("小组成员：测试甲（2026123456）、测试乙(2026123457)")
+    assert [m["student_id"] for m in inline["members"]] == ["2026123456", "2026123457"]
+    # Tables about anything else, and unfilled templates, name nobody.
+    assert not find_members("name | value\nentropy | 7.5\n姓名 | 学号\n【填写】 | 【填写】")[
+        "members"
+    ]
 
 
 def test_anonymizer_does_not_disclose_paths_or_identity():

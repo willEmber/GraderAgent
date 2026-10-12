@@ -3,9 +3,11 @@ from __future__ import annotations
 import csv
 import html
 import json
+import re
 from pathlib import Path
 
 from grader.domain import Score
+from grader.indexer import identity_view
 from grader.scoring import provisional
 from grader.store import Store
 
@@ -30,6 +32,7 @@ def report(store: Store, submission: str) -> dict:
     return {
         "submission_id": submission,
         "group_alias": data["group_alias"],
+        **identity_view(store, submission),
         "status": data["status"],
         "archive_hash": data["archive_hash"],
         "config_hash": data.get("config_hash"),
@@ -52,8 +55,17 @@ def report(store: Store, submission: str) -> dict:
 
 def markdown(data: dict) -> str:
     lines = [
-        f"# {data['group_alias']} 批改报告",
+        f"# {data['label']} 批改报告",
         "",
+        *(
+            [
+                "成员（取自提交的报告，学生自报）："
+                + "；".join(f"{m['name']} {m['student_id']}".strip() for m in data["members"]),
+                "",
+            ]
+            if data["members"]
+            else []
+        ),
         f"状态：{data['status']}；建议总分：{data['proposed_total']}",
         f"Rubric：{'草稿' if data['draft'] else '已确认'}；测试资产：{data['asset_provenance']}",
         f"原包 SHA-256：{data['archive_hash']}",
@@ -96,6 +108,11 @@ def markdown(data: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def cell(value: str) -> str:
+    # Names come from student files: keep a spreadsheet from reading one as a formula.
+    return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
 def draft_report(store: Store, submission: str) -> Path:
     data = report(store, submission)
     directory = store.root / "exports" / "drafts"
@@ -117,8 +134,17 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
     reports = [report(store, id) for id in submission_ids]
     directory = store.root / "exports" / batch
     directory.mkdir(exist_ok=True)
+    names: set[str] = set()
     for data in reports:
-        alias = data["group_alias"]
+        # Files are named after the members; a repeated name gets a counter.
+        stem = re.sub(r"[^\w-]+", "_", data["label"]).strip("_")[:80] or data["submission_id"]
+        alias = next(
+            name
+            for n in range(1, len(reports) + 2)
+            for name in [stem if n == 1 else f"{stem}_{n}"]
+            if name not in names
+        )
+        names.add(alias)
         if format in {"all", "json"}:
             (directory / f"{alias}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2))
         if format in {"all", "markdown"}:
@@ -135,8 +161,11 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
             writer = csv.writer(stream)
             writer.writerow(
                 [
-                    "group_alias",
-                    "student_alias",
+                    "group",
+                    "class",
+                    "members",
+                    "student",
+                    "student_id",
                     *items,
                     "group_score",
                     "personal_adjustment",
@@ -154,20 +183,29 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
                     s.teacher_score is None and s.suggested_score is None for s in scores
                 )
                 adjustments = {p["student_alias"]: p for p in data["personal_adjustments"]}
-                for personal in list(adjustments.values()) or [
-                    {"student_alias": "", "teacher_adjustment": 0}
-                ]:
+                # One row per student: every listed member, then any adjustment recorded for
+                # someone outside the list. A submission with neither still gets its one row.
+                students = [(m["key"], m["name"], m["student_id"]) for m in data["members"]]
+                listed = {key for key, _, _ in students}
+                students += [(key, cell(key), "") for key in adjustments if key not in listed]
+                for key, name, student_id in students or [("", "", "")]:
+                    adjustment = adjustments.get(key, {}).get("teacher_adjustment", 0)
                     group = provisional(scores) if scores else None
-                    adjusted = None if group is None else group + personal["teacher_adjustment"]
+                    adjusted = None if group is None else group + adjustment
                     if adjusted is not None and not 0 <= adjusted <= 100:
                         raise ValueError("personal final score outside 0..100")
-                    reviewer = data["reviewer"] or ""
-                    if reviewer.startswith(("=", "+", "-", "@", "\t", "\r")):
-                        reviewer = "'" + reviewer
                     writer.writerow(
                         [
-                            data["group_alias"],
-                            personal["student_alias"],
+                            cell(data["label"]),
+                            cell(data["class_name"]),
+                            cell(
+                                "；".join(
+                                    f"{m['name']} {m['student_id']}".strip()
+                                    for m in data["members"]
+                                )
+                            ),
+                            cell(name),
+                            cell(student_id),
                             *(
                                 ""
                                 if id not in by_id
@@ -177,9 +215,9 @@ def export_batch(store: Store, batch: str, format: str = "all") -> Path:
                                 for id in items
                             ),
                             group,
-                            personal["teacher_adjustment"],
+                            adjustment,
                             adjusted,
-                            reviewer,
+                            cell(data["reviewer"] or ""),
                             data["status"] in {"APPROVED", "EXPORTED"},
                             unscored if scores else "",
                             data["draft"],

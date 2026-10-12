@@ -99,7 +99,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Scoring Engine | 确定性 | `scoring.py` | 按冻结 Rubric 汇总分数与待复核标记 |
 | 复核与导出 | 确定性 | `reviewer.py`、`exporter.py` | 教师覆分、批准/退回、个人调整、审计、报告与 CSV 导出 |
 
-其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。`api.py` 是管理端 API：对上述服务的薄封装，不重写业务规则；账号密码登录后以会话令牌鉴权、只返回代号（不暴露 `identity_map`、原始路径）、运行任务走进程内单线程队列。CLI 与 API 共用 `pipeline.run_each` 和 `pipeline.environment_checks`。前端文案按用户要求面向教师、不用内部术语，也不显示草稿与合成资产提示，模型名显示为固定的展示名而非实际模型。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
+其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。`api.py` 是管理端 API：对上述服务的薄封装，不重写业务规则；账号密码登录后以会话令牌鉴权、作业以成员姓名标识（`indexer.find_members` 从提交的报告中确定性提取成员表，存于 `identity_map`，经 `identity_view` 读出；提取不到时用上传文件名；教师可经 `reviewer.set_members` 更正，更正后不再被索引覆盖），材料正文与路径仍只返回匿名代号、不暴露原始路径，运行任务走进程内单线程队列。CLI 与 API 共用 `pipeline.run_each` 和 `pipeline.environment_checks`。前端文案按用户要求面向教师、不用内部术语，也不显示草稿与合成资产提示，模型名显示为固定的展示名而非实际模型。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
 
 `pipeline.py` 中每份提交依次经过五个阶段：`index → interpret → execute → review → score`，阶段结果按输入摘要缓存。批次内串行推进。
 
@@ -113,7 +113,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 存储是若干张结构相同的通用表（`id`、`parent_id`、`created_at`、JSON `data`），领域对象以 pydantic 模型序列化进 `data`，不是说明书 §9.2 那样一对象一表。
 
-尚未实现（完整清单见 `README.md` 末段）：Docker 沙箱后端、批次并发、名册管理与实名导出、任务书冻结入口、管理端的多用户权限与任务持久化、学生辅助 bug 程序的独立复跑、cgroup 配额与保留期限配置。
+尚未实现（完整清单见 `README.md` 末段）：Docker 沙箱后端、批次并发、教师名册导入与核对（成员名单来自学生自填的报告，可逐份人工更正）、任务书冻结入口、管理端的多用户权限与任务持久化、学生辅助 bug 程序的独立复跑、cgroup 配额与保留期限配置。
 
 ## 不可妥协的设计约束
 

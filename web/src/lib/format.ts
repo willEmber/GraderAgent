@@ -109,6 +109,7 @@ export const auditLabel: Record<string, string> = {
   "review.approve": "确认成绩",
   "review.return": "撤销确认",
   "review.personal": "个人调整",
+  "review.members": "更正成员名单",
   "export.request": "导出成绩",
   export: "导出成绩",
   "adapter.align_citations": "修正引用位置",

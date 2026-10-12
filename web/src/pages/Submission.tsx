@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BadgeCheck, Loader2, Undo2, UsersRound } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Loader2, Pencil, Plus, Undo2, UsersRound, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -88,6 +88,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
   const toast = useToast();
   const [returning, setReturning] = useState(false);
   const [personal, setPersonal] = useState(false);
+  const [roster, setRoster] = useState(false);
   const status = submissionStatus[data.status];
   const unresolved = data.scores.filter((s) => (s.teacher_score ?? s.suggested_score) === null);
   const mustReview = data.scores.filter((s) => s.review_status === "NEEDS_REVIEW" && s.teacher_score === null);
@@ -106,8 +107,8 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
       toast(
         "ok",
         updated.proposed_total === null
-          ? `${data.group_alias} 成绩已确认，仍有未评的项目可随时补评`
-          : `${data.group_alias} 成绩已确认，总分 ${fmtScore(updated.proposed_total)}`,
+          ? `${data.label} 成绩已确认，仍有未评的项目可随时补评`
+          : `${data.label} 成绩已确认，总分 ${fmtScore(updated.proposed_total)}`,
       );
     },
     onError: (e) => toast("error", e.message),
@@ -128,7 +129,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="num text-[26px] font-semibold leading-none tracking-tight">{data.group_alias}</h1>
+            <h1 className="text-[26px] font-semibold leading-none tracking-tight">{data.label}</h1>
             <Pill tone={status.tone} solid>{data.busy ? "批改中" : status.label}</Pill>
             {data.busy && <Loader2 size={14} className="animate-spin text-ink-3" />}
             {data.flags.map((flag) => (
@@ -138,6 +139,8 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
             ))}
           </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {data.members.map((m) => m.student_id && <Tag key={m.key}>{data.members.length > 1 ? `${m.name} ` : "学号 "}{m.student_id}</Tag>)}
+            {data.class_name && <Tag>{data.class_name}</Tag>}
             {modelLabel(data.model) && <Tag>AI 模型 {modelLabel(data.model)}</Tag>}
             <Tip label={`原始压缩包的校验码：${data.archive_hash}`}>
               <span><Tag>原始文件已存档</Tag></span>
@@ -191,6 +194,10 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
               个人调整分
               {data.personal_adjustments.length > 0 && <span className="num text-ink-3">· {data.personal_adjustments.length}</span>}
             </Button>
+            <Button className="w-full" variant="ghost" icon={<Pencil size={15} />} onClick={() => setRoster(true)}>
+              成员名单
+              <span className="num text-ink-3">· {data.members.length}</span>
+            </Button>
           </div>
           <p className="text-[11px] leading-relaxed text-ink-3">
             {approved
@@ -217,6 +224,7 @@ function Summary({ data, locked, approved }: { data: SubmissionDetail; locked: s
 
       <ReturnDialog open={returning} onOpenChange={setReturning} data={data} onDone={refresh} />
       <PersonalDialog open={personal} onOpenChange={setPersonal} data={data} locked={locked} onDone={refresh} />
+      {roster && <MembersDialog onOpenChange={setRoster} data={data} locked={locked} onDone={refresh} />}
     </Card>
   );
 }
@@ -238,7 +246,7 @@ function ReturnDialog({
     mutationFn: () => post<SubmissionDetail>(`/submissions/${data.submission_id}/return`, { reason: reason.trim() }),
     onSuccess: (updated) => {
       onDone(updated);
-      toast("ok", `已撤销 ${data.group_alias} 的成绩确认，可以重新改分`);
+      toast("ok", `已撤销 ${data.label} 的成绩确认，可以重新改分`);
       setReason("");
       onOpenChange(false);
     },
@@ -247,7 +255,7 @@ function ReturnDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`撤销 ${data.group_alias} 的成绩确认`}
+      title={`撤销 ${data.label} 的成绩确认`}
       description="撤销后可以重新改分，已经填写的分数都会保留。"
     >
       <Field label="原因" hint="必填，会保存在操作记录里">
@@ -263,6 +271,104 @@ function ReturnDialog({
           撤销确认
         </Button>
       </div>
+    </Dialog>
+  );
+}
+
+// 成员名单默认取自提交的报告；读错或漏人时由教师在这里更正，更正后的名单不会再被自动覆盖。
+function MembersDialog({
+  onOpenChange,
+  data,
+  locked,
+  onDone,
+}: {
+  onOpenChange: (open: boolean) => void;
+  data: SubmissionDetail;
+  locked: string | null;
+  onDone: (updated: SubmissionDetail) => void;
+}) {
+  const toast = useToast();
+  const blank = { key: "", name: "", student_id: "", role: "" };
+  const [members, setMembers] = useState(data.members.length ? data.members : [blank]);
+  const [className, setClassName] = useState(data.class_name);
+  const [groupNo, setGroupNo] = useState(data.group_no);
+  const filled = members.filter((m) => m.name.trim() || m.student_id.trim());
+  const ids = filled.map((m) => m.student_id.trim()).filter(Boolean);
+  const problem = filled.some((m) => !m.name.trim())
+    ? "每位成员都要填姓名"
+    : ids.some((id) => !/^[A-Za-z0-9_-]{1,32}$/.test(id))
+      ? "学号只能包含字母、数字、_ 或 -"
+      : new Set(ids).size !== ids.length
+        ? "学号不能重复"
+        : null;
+  const edit = (index: number, patch: Partial<(typeof members)[number]>) =>
+    setMembers(members.map((m, i) => (i === index ? { ...m, ...patch } : m)));
+  const mutation = useMutation({
+    mutationFn: () =>
+      post<SubmissionDetail>(`/submissions/${data.submission_id}/members`, {
+        members: filled,
+        class_name: className,
+        group_no: groupNo,
+      }),
+    onSuccess: (updated) => {
+      onDone(updated);
+      toast("ok", "成员名单已更新");
+      onOpenChange(false);
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={onOpenChange}
+      title="成员名单"
+      description="名单默认取自提交的实验报告，由学生自己填写。读错或漏人时可以在这里更正，成绩表和导出的成绩单会按这份名单逐人列出。"
+      width={600}
+    >
+      {locked ? (
+        <Notice>{locked}。</Notice>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-[1fr_1fr_1.2fr_28px] gap-2 text-[11px] text-ink-3">
+            <span>姓名</span>
+            <span>学号</span>
+            <span>分工（选填）</span>
+            <span />
+          </div>
+          {members.map((m, index) => (
+            <div key={index} className="grid grid-cols-[1fr_1fr_1.2fr_28px] items-center gap-2">
+              <Input value={m.name} onChange={(e) => edit(index, { name: e.target.value })} maxLength={40} aria-label="姓名" />
+              <Input value={m.student_id} onChange={(e) => edit(index, { student_id: e.target.value })} maxLength={32} className="num" aria-label="学号" />
+              <Input value={m.role} onChange={(e) => edit(index, { role: e.target.value })} maxLength={80} aria-label="分工" />
+              <button
+                onClick={() => setMembers(members.filter((_, i) => i !== index))}
+                className="grid size-7 place-items-center rounded-md text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
+                title="移除这位成员"
+                aria-label="移除这位成员"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+          <Button size="sm" variant="ghost" icon={<Plus size={14} />} disabled={members.length >= 20} onClick={() => setMembers([...members, blank])}>
+            添加成员
+          </Button>
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <Field label="班级">
+              <Input value={className} onChange={(e) => setClassName(e.target.value)} maxLength={40} />
+            </Field>
+            <Field label="小组编号">
+              <Input value={groupNo} onChange={(e) => setGroupNo(e.target.value)} maxLength={40} />
+            </Field>
+          </div>
+          {problem && <p className="text-xs text-ink-3">{problem}</p>}
+          {mutation.error && <ErrorNote error={mutation.error} />}
+          <div className="flex justify-end">
+            <Button variant="primary" loading={mutation.isPending} disabled={Boolean(problem)} onClick={() => mutation.mutate()}>
+              保存名单
+            </Button>
+          </div>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -286,6 +392,10 @@ function PersonalDialog({
   const [reason, setReason] = useState("");
   // 同一成员多次调整时，以最后一条为准（与导出逻辑一致）。
   const latest = [...new Map(data.personal_adjustments.map((p) => [p.student_alias, p])).values()];
+  const nameOf = (key: string) => {
+    const member = data.members.find((m) => m.key === key);
+    return member ? [member.name, member.student_id].filter(Boolean).join(" ") : key;
+  };
   const value = Number(adjustment);
   const valid = /^[A-Za-z0-9_-]{1,64}$/.test(alias) && adjustment.trim() !== "" && Number.isFinite(value) && reason.trim();
   const mutation = useMutation({
@@ -297,7 +407,7 @@ function PersonalDialog({
       }),
     onSuccess: (updated) => {
       onDone(updated);
-      toast("ok", `已记录 ${alias} 的个人调整 ${value > 0 ? "+" : ""}${value}`);
+      toast("ok", `已记录 ${nameOf(alias)} 的个人调整 ${value > 0 ? "+" : ""}${value}`);
       setAlias("");
       setAdjustment("");
       setReason("");
@@ -315,7 +425,7 @@ function PersonalDialog({
         <table className="mb-5 w-full text-[13px]">
           <thead>
             <tr className="text-left text-[11px] text-ink-3">
-              <th className="pb-1.5 font-normal">成员编号</th>
+              <th className="pb-1.5 font-normal">成员</th>
               <th className="pb-1.5 text-right font-normal">小组分</th>
               <th className="pb-1.5 text-right font-normal">调整</th>
               <th className="pb-1.5 text-right font-normal">个人最终</th>
@@ -324,7 +434,7 @@ function PersonalDialog({
           <tbody>
             {latest.map((p) => (
               <tr key={p.student_alias} className="border-t border-line" title={`${p.actor}：${p.reason}`}>
-                <td className="py-2 font-mono text-xs">{p.student_alias}</td>
+                <td className="py-2 text-xs">{nameOf(p.student_alias)}</td>
                 <td className="num py-2 text-right text-ink-2">{data.proposed_total === null ? "待定" : fmtScore(data.proposed_total)}</td>
                 <td className="num py-2 text-right">{p.teacher_adjustment > 0 ? "+" : ""}{p.teacher_adjustment}</td>
                 <td className="num py-2 text-right font-semibold">
@@ -342,9 +452,24 @@ function PersonalDialog({
       ) : (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <Field label="成员编号" hint="字母、数字、_ 或 -">
-              <Input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder={`${data.group_alias}_P001`} className="font-mono" />
-            </Field>
+            {data.members.length > 0 ? (
+              <Field label="成员" hint="名单取自提交的报告">
+                <select
+                  value={alias}
+                  onChange={(e) => setAlias(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 text-[13px] text-ink transition-colors focus:border-accent focus:outline-none"
+                >
+                  <option value="">请选择</option>
+                  {data.members.map((m) => (
+                    <option key={m.key} value={m.key}>{nameOf(m.key)}</option>
+                  ))}
+                </select>
+              </Field>
+            ) : (
+              <Field label="学号" hint="报告里没有成员名单，请填学号">
+                <Input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="例如 2025101001" className="num" />
+              </Field>
+            )}
             <Field label="调整分" hint="可为负数">
               <Input value={adjustment} onChange={(e) => setAdjustment(e.target.value)} inputMode="decimal" placeholder="例如 -2" className="num" />
             </Field>

@@ -202,7 +202,7 @@ export function BatchDetailPage() {
               <Empty title="没有符合条件的作业" />
             ) : (
               <div role="table">
-                <div role="row" className="grid grid-cols-[84px_108px_1fr_168px_148px_20px] items-center gap-3 px-3 pb-2 text-[11px] text-ink-3">
+                <div role="row" className="grid grid-cols-[148px_108px_1fr_168px_148px_20px] items-center gap-3 px-3 pb-2 text-[11px] text-ink-3">
                   <span>小组</span>
                   <span>状态</span>
                   <span>提示</span>
@@ -233,8 +233,8 @@ export function BatchDetailPage() {
           <Card title="分数概览" hint="斜纹表示总分还没确定，只显示已确定的部分。">
             <div className="space-y-2.5 px-5 pb-5 pt-4">
               {data.submissions.map((s) => (
-                <Link key={s.id} to={`/submissions/${s.id}`} className="group grid grid-cols-[44px_1fr_52px] items-center gap-3">
-                  <span className="num text-xs text-ink-2 group-hover:text-accent">{s.group_alias}</span>
+                <Link key={s.id} to={`/submissions/${s.id}`} className="group grid grid-cols-[88px_1fr_52px] items-center gap-3">
+                  <span className="truncate text-xs text-ink-2 group-hover:text-accent" title={s.label}>{s.label}</span>
                   <Meter
                     value={s.proposed_total ?? s.resolved_points}
                     max={100}
@@ -278,9 +278,14 @@ function SubmissionLine({ row, cases }: { row: SubmissionRow; cases: { id: strin
     <Link
       to={`/submissions/${row.id}`}
       role="row"
-      className="group grid grid-cols-[84px_108px_1fr_168px_148px_20px] items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2"
+      className="group grid grid-cols-[148px_108px_1fr_168px_148px_20px] items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2"
     >
-      <span className="num font-medium">{row.group_alias}</span>
+      <span className="min-w-0">
+        <span className="block truncate font-medium" title={row.label}>{row.label}</span>
+        {row.members.length > 0 && (
+          <span className="num block truncate text-[11px] text-ink-3">{row.members.map((m) => m.student_id).filter(Boolean).join(" ")}</span>
+        )}
+      </span>
       <span>
         <Pill tone={status.tone}>{row.busy ? "批改中" : status.label}</Pill>
       </span>
@@ -360,8 +365,8 @@ function JobPanel({ job, onClose }: { job: Job; onClose?: () => void }) {
     >
       <div className="grid grid-cols-2 gap-x-8 gap-y-3 px-5 pb-5 pt-4">
         {job.submissions.map((s) => (
-          <div key={s.id} className="grid grid-cols-[52px_1fr_64px] items-start gap-3">
-            <span className="num pt-px text-[13px] font-medium">{s.group_alias}</span>
+          <div key={s.id} className="grid grid-cols-[96px_1fr_64px] items-start gap-3">
+            <span className="truncate pt-px text-[13px] font-medium" title={s.label}>{s.label}</span>
             <StageTrack stages={s.stages} />
             <span className="text-right text-[11px] text-ink-3">
               {s.state === "queued" && "排队"}
@@ -503,8 +508,8 @@ function ExportPanel({ batch, pending }: { batch: BatchDetail; pending: Submissi
             提醒：还有 <span className="num font-semibold text-ink">{pending.length}</span> 份成绩未确认，可以先导出，也可以点开查看：
             <span className="mt-1.5 flex flex-wrap gap-1">
               {pending.map((s) => (
-                <Link key={s.id} to={`/submissions/${s.id}`} className="num rounded-md border border-line px-1.5 py-0.5 hover:border-accent hover:text-accent">
-                  {s.group_alias}
+                <Link key={s.id} to={`/submissions/${s.id}`} className="rounded-md border border-line px-1.5 py-0.5 hover:border-accent hover:text-accent">
+                  {s.label}
                 </Link>
               ))}
             </span>

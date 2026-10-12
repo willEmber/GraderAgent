@@ -1,3 +1,4 @@
+import csv
 import json
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from grader.exporter import export_batch, report
 from grader.indexer import index_submission
 from grader.llm import LLMError, ReplayProvider
 from grader.pipeline import Pipeline, create_batch
-from grader.reviewer import approve, return_submission, set_score
+from grader.reviewer import adjust_personal, approve, return_submission, set_members, set_score
 from grader.sandbox import BwrapBackend, SandboxError
 
 
@@ -253,9 +254,54 @@ def test_review_audit_export_and_automatic_score_preserved(course, tmp_path):
     approve(store, submission, "Teacher")
     path = export_batch(store, batch)
     assert (path / "grades.csv").read_bytes().startswith(b"\xef\xbb\xbf")
-    assert json.loads((path / "G001.json").read_text())["scores"][0]["teacher_score"] == 80
+    assert json.loads((path / "测试甲.json").read_text())["scores"][0]["teacher_score"] == 80
     assert store.get("submission", submission)["data"]["status"] == "EXPORTED"
     with pytest.raises(ValueError):
         set_score(store, submission, "one", 90, "Teacher", "new")
     return_submission(store, submission, "Teacher", "重评")
     assert store.get("submission", submission)["data"]["status"] == "NEEDS_REVIEW"
+
+
+def test_corrected_roster_survives_reindex_and_export_lists_each_student(course, tmp_path):
+    store, _, _ = course
+    batch, submission, _, _ = synthetic(tmp_path, course)
+    record = store.get("submission", submission)["data"]
+    record.update(
+        scores=[
+            Score(
+                id="one",
+                title="单项",
+                category="C_DATA",
+                max_score=100,
+                suggested_score=60,
+                resolved_points=60,
+                reason="initial",
+                evidence_refs=["evidence"],
+                review_status="READY_FOR_REVIEW",
+            ).model_dump(mode="json")
+        ]
+    )
+    store.update("submission", submission, record)
+    extracted = report(store, submission)["members"]
+    assert [m["name"] for m in extracted] == ["测试甲"]
+    members = [*extracted, {"name": "=测试乙", "student_id": "2026123457", "role": "报告"}]
+    set_members(store, submission, members, "网安1班", "7", "Teacher")
+    with pytest.raises(ValueError):
+        set_members(store, submission, [*members, members[1]], "", "", "Teacher")
+    adjust_personal(store, submission, "2026123457", -5, "Teacher", "答辩")
+    adjust_personal(store, submission, "outsider", 2, "Teacher", "名单外")
+    index_submission(store, submission)
+    assert [m["name"] for m in report(store, submission)["members"]] == ["测试甲", "=测试乙"]
+    with (export_batch(store, batch, "csv") / "grades.csv").open(encoding="utf-8-sig") as stream:
+        rows = list(csv.DictReader(stream))
+    assert [
+        (r["student"], r["student_id"], r["personal_adjustment"], r["final_score"]) for r in rows
+    ] == [
+        ("测试甲", "2026123456", "0", "60.0"),
+        ("'=测试乙", "2026123457", "-5", "55.0"),
+        ("outsider", "", "2", "62.0"),
+    ]
+    assert {r["class"] for r in rows} == {"网安1班"}
+    approve(store, submission, "Teacher")
+    with pytest.raises(ValueError):
+        set_members(store, submission, [], "", "", "Teacher")

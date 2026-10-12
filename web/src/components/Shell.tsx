@@ -224,7 +224,7 @@ function Palette({
       })),
       ...(overview?.matrix ?? []).map((s) => ({
         key: s.id,
-        label: `小组 ${s.group_alias}`,
+        label: s.label,
         hint: "查看与评分",
         to: `/submissions/${s.id}`,
         extra: (

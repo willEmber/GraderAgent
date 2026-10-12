@@ -110,7 +110,8 @@ def test_offline_job_review_gate_and_export(client, course, tmp_path):
     assert client.post(url, json={"score": 1, "actor": "T1", "reason": "r"}).status_code == 409
     files = client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"}).json()
     assert "grades.csv" in {f["name"] for f in files}
-    assert "G001" in client.get(f"/api/v1/batches/{batch}/export/grades.csv").text
+    grades_csv = client.get(f"/api/v1/batches/{batch}/export/grades.csv").text
+    assert "测试甲 2026123456" in grades_csv and "G001" not in grades_csv
     assert client.get(f"/api/v1/batches/{batch}/export/..%2Fgrader.db").status_code == 404
     actions = {a["action"] for a in client.get(f"{base}/audit").json()}
     assert {"review.set", "review.approve", "export"} <= actions
@@ -118,7 +119,7 @@ def test_offline_job_review_gate_and_export(client, course, tmp_path):
     assert overview["status_counts"] == {"EXPORTED": 1} and overview["average_total"] == 100
 
 
-def test_responses_use_aliases_only(client, course, tmp_path):
+def test_materials_stay_anonymized_and_members_are_named(client, course, tmp_path):
     batch, submission, _, _ = synthetic(tmp_path, course, "obscure")
     finish(
         client,
@@ -129,12 +130,33 @@ def test_responses_use_aliases_only(client, course, tmp_path):
     texts = [client.get(f"{base}/artifacts/{a['alias']}").json() for a in listing]
     report = next(t for t in texts if "实验报告" in (t["text"] or ""))
     blob = json.dumps(
-        [listing, texts, client.get(base).json(), client.get(f"{base}/stages").json()],
+        [listing, texts, client.get(f"{base}/stages").json()],
         ensure_ascii=False,
     )
     assert "G001_P" in report["text"]
     for secret in ("测试甲", "2026123456", "relative_path", "input_name", str(tmp_path)):
         assert secret not in blob
+    # The roster read from the report names the submission; local paths still stay private.
+    detail = client.get(base).json()
+    assert detail["label"] == "测试甲"
+    assert [(m["name"], m["student_id"], m["key"]) for m in detail["members"]] == [
+        ("测试甲", "2026123456", "2026123456")
+    ]
+    for secret in ("relative_path", "input_name", str(tmp_path)):
+        assert secret not in json.dumps(detail, ensure_ascii=False)
+    row = client.get(f"/api/v1/batches/{batch}/grades").json()["rows"][0]
+    assert row["label"] == "测试甲" and row["members"][0]["student_id"] == "2026123456"
+    edited = client.post(
+        f"{base}/members",
+        json={
+            "actor": "T1",
+            "members": [*detail["members"], {"name": "测试乙", "student_id": "2026123457"}],
+            "class_name": "网安1班",
+        },
+    ).json()
+    assert edited["label"] == "测试甲、测试乙" and edited["class_name"] == "网安1班"
+    bad = {"actor": "T1", "members": [{"name": " ", "student_id": "1"}]}
+    assert client.post(f"{base}/members", json=bad).status_code == 409
     assert client.get(f"{base}/artifacts/A9999.c").status_code == 404
 
 

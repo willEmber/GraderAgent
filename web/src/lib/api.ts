@@ -22,9 +22,24 @@ export interface CategoryPoints {
   resolved: boolean;
 }
 
-export interface SubmissionRow {
+/** 取自提交的实验报告（学生自填）；key 用于登记个人调整分。 */
+export interface Member {
+  name: string;
+  student_id: string;
+  role: string;
+  key: string;
+}
+
+/** 一份作业怎么称呼：有成员名单时是成员姓名，否则是上传的文件名。 */
+export interface Identity {
+  label: string;
+  members: Member[];
+  group_no: string;
+  class_name: string;
+}
+
+export interface SubmissionRow extends Identity {
   id: string;
-  group_alias: string;
   status: SubmissionStatus;
   flags: string[];
   proposed_total: number | null;
@@ -46,14 +61,14 @@ export interface AuditEvent {
   actor: string;
   reason: string;
   time: string;
-  group_alias?: string | null;
+  label?: string | null;
   before?: unknown;
   after?: unknown;
 }
 
 export interface JobSubmission {
   id: string;
-  group_alias: string;
+  label: string;
   state: "queued" | "running" | "done" | "error";
   started: string | null;
   ended: string | null;
@@ -83,7 +98,7 @@ export interface Overview {
   totals: number[];
   category_rates: { id: string; title: string; rate: number; count: number }[];
   test_cases: { id: string; title: string }[];
-  matrix: Pick<SubmissionRow, "id" | "group_alias" | "status" | "tests">[];
+  matrix: Pick<SubmissionRow, "id" | "label" | "status" | "tests">[];
   recent_audit: AuditEvent[];
   active_jobs: Job[];
 }
@@ -128,11 +143,10 @@ export interface GradeItem {
   findings: { level: Finding["level"]; rationale: string }[];
 }
 
-export interface GradeRow {
+export interface GradeRow extends Identity {
   id: string;
   provisional: boolean;
   ranking_score: number | null;
-  group_alias: string;
   status: SubmissionStatus;
   flags: string[];
   total: number | null;
@@ -224,9 +238,8 @@ export interface Rubric {
   optional_records: string[];
 }
 
-export interface SubmissionDetail {
+export interface SubmissionDetail extends Identity {
   submission_id: string;
-  group_alias: string;
   status: SubmissionStatus;
   archive_hash: string;
   config_hash: string | null;

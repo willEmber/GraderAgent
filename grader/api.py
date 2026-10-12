@@ -18,7 +18,7 @@ from grader import reviewer
 from grader.config import freeze, frozen, load_config
 from grader.domain import Model
 from grader.exporter import export_batch, report
-from grader.indexer import Anonymizer
+from grader.indexer import Anonymizer, identity_view
 from grader.llm import CompatibleProvider
 from grader.pipeline import STAGES, Pipeline, create_batch, environment_checks, run_each
 from grader.store import Store, new_id, now
@@ -50,6 +50,19 @@ class ScoreBody(Reasoned):
 class PersonalBody(Reasoned):
     student_alias: str
     adjustment: float
+
+
+class MemberBody(Model):
+    key: str = Field(default="", max_length=64)
+    name: str = Field(max_length=40)
+    student_id: str = Field(default="", max_length=32)
+    role: str = Field(default="", max_length=200)
+
+
+class MembersBody(Actor):
+    members: list[MemberBody] = Field(max_length=20)
+    class_name: str = Field(default="", max_length=40)
+    group_no: str = Field(default="", max_length=40)
 
 
 class RunBody(Actor):
@@ -161,7 +174,7 @@ class Jobs:
             raise ValueError(f"unknown job: {id}")
         submissions = []
         for entry in job["submissions"]:
-            item = dict(entry)
+            item = dict(entry) | {"label": identity_view(self.store, entry["id"])["label"]}
             # Stage records are written when a stage ends; a stage with no record after the
             # submission finished was served from cache.
             runs = {}
@@ -258,6 +271,7 @@ def create_app(
         return {
             "id": id,
             "group_alias": data["group_alias"],
+            **identity_view(store, id),
             "status": data["status"],
             "flags": data["flags"],
             "proposed_total": data.get("proposed_total"),
@@ -368,7 +382,7 @@ def create_app(
     @api.get("/overview")
     def overview():
         submissions = [submission_row(row["id"]) for row in store.list("submission")]
-        aliases = {s["id"]: s["group_alias"] for s in submissions}
+        labels = {s["id"]: s["label"] for s in submissions}
         totals = [s["proposed_total"] for s in submissions if s["proposed_total"] is not None]
         categories: dict[str, dict] = {}
         for s in submissions:
@@ -408,12 +422,12 @@ def create_app(
             ],
             "test_cases": [{"id": id, "title": title} for id, title in sorted(cases.items())],
             "matrix": [
-                {k: s[k] for k in ("id", "group_alias", "status", "tests")}
+                {k: s[k] for k in ("id", "label", "status", "tests")}
                 for s in submissions
                 if s["tests"]
             ],
             "recent_audit": [
-                audit_view(row, detail=False) | {"group_alias": aliases.get(row["parent_id"])}
+                audit_view(row, detail=False) | {"label": labels.get(row["parent_id"])}
                 for row in reversed(audits)
             ],
             "active_jobs": [jobs.view(j["id"]) for j in jobs.active()],
@@ -590,6 +604,7 @@ def create_app(
                 {
                     "id": submission,
                     "group_alias": record["group_alias"],
+                    **identity_view(store, submission),
                     "status": record["status"],
                     "flags": record["flags"],
                     "total": record.get("proposed_total"),
@@ -624,7 +639,7 @@ def create_app(
                 r["rank"] is None,
                 r["rank"] or 0,
                 -r["resolved_points"],
-                r["group_alias"],
+                r["label"],
             )
         )
         return {
@@ -831,12 +846,27 @@ def create_app(
         )
         return submission(id)
 
+    @api.post("/submissions/{id}/members")
+    def members(id: str, body: MembersBody):
+        not_busy(id)
+        reviewer.set_members(
+            store,
+            id,
+            [m.model_dump() for m in body.members],
+            body.class_name,
+            body.group_no,
+            body.actor,
+        )
+        return submission(id)
+
     @api.get("/audit")
     def audit_log(limit: int = 200):
-        aliases = {row["id"]: row["data"]["group_alias"] for row in store.list("submission")}
+        labels = {
+            row["id"]: identity_view(store, row["id"])["label"] for row in store.list("submission")
+        }
         rows = store.list("audit_event")[-max(1, min(limit, 1000)) :]
         return [
-            audit_view(row, detail=False) | {"group_alias": aliases.get(row["parent_id"])}
+            audit_view(row, detail=False) | {"label": labels.get(row["parent_id"])}
             for row in reversed(rows)
         ]
 

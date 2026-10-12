@@ -61,6 +61,97 @@ class Anonymizer:
         return text
 
 
+NAME = r"[\u4e00-\u9fff]{2,4}(?:·[\u4e00-\u9fff]{1,8})?|[A-Za-z]+(?:[ .'-][A-Za-z]+){0,3}"
+STUDENT_ID = r"[A-Za-z]?\d{6,14}"
+NOT_A_NAME = {"姓名", "学号", "填写", "个人", "全部", "同上", "待定", "name"}
+
+
+def find_members(text: str) -> dict:
+    """Self-reported group roster of one document: members, group number, class.
+
+    Rows of a table whose header has both a name and a student-id column are read first
+    (DOCX tables and Markdown tables both arrive as `a | b | c` lines). Free text such as
+    `姓名：张三 学号：2025…` or `张三（2025…）` is only consulted when no such table exists.
+    """
+    members: dict[str, dict] = {}
+
+    def add(name: str, student_id: str = "", role: str = ""):
+        name, student_id = name.strip(), student_id.strip()
+        if not re.fullmatch(NAME, name) or name in NOT_A_NAME:
+            return
+        if not re.fullmatch(STUDENT_ID, student_id):
+            student_id = ""
+        members.setdefault(
+            student_id or name, {"name": name, "student_id": student_id, "role": role.strip()[:80]}
+        )
+
+    def find(cells: list[str], pattern: str) -> int | None:
+        return next((i for i, c in enumerate(cells) if re.fullmatch(pattern, c, re.I)), None)
+
+    columns = None
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        name = find(cells, r"(?:学生|成员|组员)?姓名|name")
+        student_id = find(cells, r"(?:学生)?学号|student[_ ]?id")
+        if (
+            name is not None
+            and student_id is not None
+            and re.fullmatch(STUDENT_ID, "".join(cells[student_id + 1 : student_id + 2]))
+        ):
+            # Key-value row: `姓名 | 张三 | 学号 | 2025…`.
+            add("".join(cells[name + 1 : name + 2]), cells[student_id + 1])
+            columns = None
+        elif name is not None and student_id is not None:
+            role = find(cells, r".*(?:分工|负责|贡献|职责|角色).*")
+            columns = (len(cells), name, student_id, role)
+        elif columns and len(cells) == columns[0]:
+            add(
+                cells[columns[1]],
+                cells[columns[2]],
+                "" if columns[3] is None else cells[columns[3]],
+            )
+        elif not re.fullmatch(r"[\s|:-]*", line):
+            columns = None
+    if not members:
+        for match in re.finditer(
+            rf"(?:姓名|组长|组员|成员)\s*[:：|]\s*({NAME})\s*[|,，;；]?\s*\n?\s*学号\s*[:：|]\s*({STUDENT_ID})",
+            text,
+        ):
+            add(match[1], match[2])
+        for line in text.splitlines():
+            if re.search("成员|组员|组长|姓名|小组", line):
+                for match in re.finditer(rf"({NAME})\s*[（(]\s*({STUDENT_ID})\s*[)）]", line):
+                    add(match[1], match[2])
+
+    def field(label: str) -> str:
+        match = re.search(rf"(?:{label})[ \t]*[:：|][ \t]*([^|\n]{{0,40}})", text)
+        return match[1].strip() if match else ""
+
+    return {
+        "members": list(members.values()),
+        "group_no": field("小组编号|组号|组别"),
+        "class_name": field("专业班级|班级"),
+    }
+
+
+def identity_view(store: Store, submission: str) -> dict:
+    """How a submission is named to the teacher: its members, else the uploaded name.
+
+    Stays in the local workspace; LLM requests carry the anonymized aliases only.
+    """
+    rows = store.list("identity_map", submission)
+    identity = rows[0]["data"] if rows else {}
+    members = identity.get("members", [])
+    return {
+        "label": "、".join(m["name"] for m in members)
+        or re.sub(r"\.zip$", "", identity.get("input_name", ""), flags=re.I)
+        or submission,
+        "members": members,
+        "group_no": identity.get("group_no", ""),
+        "class_name": identity.get("class_name", ""),
+    }
+
+
 def extract(path: Path, data: bytes) -> tuple[str | None, str, str, list[dict], list[str]]:
     suffix = path.suffix.lower()
     sections, authors = [], []
@@ -192,6 +283,7 @@ def index_submission(
                 if key in {"name", "student_id", "姓名", "学号"} and value:
                     anonymizer.register(value)
     raw = []
+    roster_found, roster_rank = {"members": []}, (0, False, False)
     paths = sorted(p for p in root.rglob("*") if p.is_file())
     for n, path in enumerate(paths, 1):
         relative = path.relative_to(root).as_posix()
@@ -236,6 +328,12 @@ def index_submission(
                 "extraction_failed",
             )
         role = infer_role(Path(relative), text, kind)
+        if text and kind != "binary" and path.suffix.lower() in {".docx", ".pdf", ".md", ".txt"}:
+            found = find_members(text)
+            # The fullest roster wins; reports and DOCX files break ties.
+            rank = (len(found["members"]), role == "report", path.suffix.lower() == ".docx")
+            if found["members"] and rank > roster_rank:
+                roster_found, roster_rank = found | {"source": alias}, rank
         raw.append(
             (
                 Artifact(
@@ -252,6 +350,15 @@ def index_submission(
                 text,
             )
         )
+    for member in roster_found["members"]:
+        anonymizer.register(member["name"])
+        anonymizer.register(member["student_id"])
+        # Key for personal adjustments: the student id when the report states one.
+        member["key"] = member["student_id"] or anonymizer.values[member["name"]]
+    # A roster the teacher corrected is never replaced by what the report says.
+    if not identity.get("members_edited"):
+        for key in ("members", "group_no", "class_name", "source"):
+            identity[key] = roster_found.get(key, [] if key == "members" else "")
     # Anonymize locations too: the LLM sees only artifact aliases. Original paths stay in the local DB.
     path_aliases = {a.relative_path: a.alias for a, _ in raw}
     for artifact, text in raw:

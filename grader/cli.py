@@ -9,6 +9,7 @@ from dotenv import dotenv_values
 
 from grader.config import freeze, frozen, init_config, load_config
 from grader.exporter import export_batch, report
+from grader.indexer import identity_view
 from grader.llm import CompatibleProvider, ReplayProvider
 from grader.pipeline import Pipeline, create_batch, environment_checks, run_each
 from grader.reviewer import adjust_personal, approve, return_submission, set_score
@@ -100,10 +101,8 @@ def batch_run(
             only,
             force,
             from_stage,
-            on_start=lambda _, alias: typer.echo(f"开始处理 {alias}", err=True),
-            on_done=lambda _, out: typer.echo(
-                f"{out['group_alias']} 已完成：{out['status']}", err=True
-            ),
+            on_start=lambda _, label: typer.echo(f"开始处理 {label}", err=True),
+            on_done=lambda _, out: typer.echo(f"{out['label']} 已完成：{out['status']}", err=True),
         )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
@@ -118,7 +117,7 @@ def batch_status(ctx: typer.Context, batch: str):
                 key: record["data"].get(key)
                 for key in ("group_alias", "status", "flags", "proposed_total")
             }
-            | {"id": id}
+            | {"id": id, "label": identity_view(ctx.obj, id)["label"]}
             for id in ctx.obj.get("batch", batch)["data"]["submission_ids"]
             for record in [ctx.obj.get("submission", id)]
         ]

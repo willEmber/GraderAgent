@@ -23,7 +23,7 @@ from grader.domain import (
 from grader.evidence import align_citation, citation_evidence
 from grader.exporter import draft_report
 from grader.importer import UnsafeArchive, import_submission
-from grader.indexer import index_submission
+from grader.indexer import identity_view, index_submission
 from grader.interpreter import interpret, repair_extractors
 from grader.llm import PROMPT_VERSION, CompatibleProvider, LLMError, Provider
 from grader.policy import PolicyError, validate_plan
@@ -599,14 +599,14 @@ def run_each(
         if only and id != only:
             continue
         if on_start:
-            on_start(id, store.get("submission", id)["data"]["group_alias"])
+            on_start(id, identity_view(store, id)["label"])
         output = pipeline.run_batch(batch, only=id, force=force, from_stage=from_stage)[0]
         path = draft_report(store, id)
         summary = {
             k: output[k]
             for k in ("id", "group_alias", "status", "flags", "proposed_total", "error")
             if k in output
-        } | {"draft_report": str(path)}
+        } | {"label": identity_view(store, id)["label"], "draft_report": str(path)}
         results.append(summary)
         if on_done:
             on_done(id, summary)

@@ -105,6 +105,70 @@ def return_submission(store: Store, submission: str, actor: str, reason: str):
     )
 
 
+def set_members(
+    store: Store,
+    submission: str,
+    members: list[dict],
+    class_name: str,
+    group_no: str,
+    actor: str,
+):
+    """Teacher correction of the roster read from the report; it then survives re-indexing."""
+    import re
+
+    from grader.indexer import Anonymizer
+
+    if not actor.strip():
+        raise ValueError("actor is required")
+    record = store.get("submission", submission)["data"]
+    if record["status"] in {"APPROVED", "EXPORTED"}:
+        raise ValueError("return before changing the member list")
+    row = store.list("identity_map", submission)[0]
+    identity = row["data"]
+    known = {m["key"] for m in identity.get("members", [])}
+    anonymizer = Anonymizer(record["group_alias"], identity.get("replacements"))
+    result = []
+    for member in members:
+        name, student_id = member["name"].strip(), member.get("student_id", "").strip()
+        if not re.fullmatch(r"[^\x00-\x1f|]{1,40}", name) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{0,32}", student_id
+        ):
+            raise ValueError("each member needs a name; a student id is letters, digits, _ or -")
+        # Registered so the names are also replaced the next time the materials are indexed.
+        anonymizer.register(name)
+        anonymizer.register(student_id)
+        # An existing member keeps its key, so recorded personal adjustments stay attached.
+        key = member.get("key") if member.get("key") in known else None
+        result.append(
+            {
+                "name": name,
+                "student_id": student_id,
+                "role": re.sub(r"[\x00-\x1f]", " ", member.get("role", "")).strip()[:80],
+                "key": key or student_id or anonymizer.values[name],
+            }
+        )
+    if len(result) > 20 or len({m["key"] for m in result}) != len(result):
+        raise ValueError("members must be distinct, at most 20")
+    before = [m["key"] for m in identity.get("members", [])]
+    identity.update(
+        members=result,
+        class_name=re.sub(r"[\x00-\x1f]", " ", class_name).strip()[:40],
+        group_no=re.sub(r"[\x00-\x1f]", " ", group_no).strip()[:40],
+        members_edited=True,
+        replacements=anonymizer.values,
+    )
+    store.update("identity_map", row["id"], identity)
+    # The trail records member keys, as it does for personal adjustments.
+    store.audit(
+        "review.members",
+        submission,
+        actor,
+        "teacher corrected the member list",
+        before,
+        [m["key"] for m in result],
+    )
+
+
 def adjust_personal(
     store: Store, submission: str, alias: str, value: float, actor: str, reason: str
 ):

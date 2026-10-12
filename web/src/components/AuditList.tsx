@@ -20,9 +20,9 @@ export function AuditList({ events, detail }: { events: AuditEvent[]; detail?: b
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
               <span className="font-medium">{auditLabel[event.action] ?? event.action}</span>
-              {event.group_alias && (
-                <Link to={`/submissions/${event.target}`} className="num text-ink-2 hover:text-accent">
-                  {event.group_alias}
+              {event.label && (
+                <Link to={`/submissions/${event.target}`} className="text-ink-2 hover:text-accent">
+                  {event.label}
                 </Link>
               )}
               <Tag>{systemActors.has(event.actor) ? "系统" : event.actor}</Tag>

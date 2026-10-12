@@ -9,7 +9,7 @@ import { Card, ease, Empty, ErrorNote, Pill, Skeleton, Tip } from "../components
 import { get, type GradeItem, type GradeRow, type GradeSheet } from "../lib/api";
 import { fmtScore, levelInfo, submissionStatus, testStatus } from "../lib/format";
 
-const COLUMNS = "grid-cols-[56px_84px_repeat(5,minmax(0,1fr))_104px_96px_28px]";
+const COLUMNS = "grid-cols-[56px_176px_repeat(5,minmax(0,1fr))_104px_96px_28px]";
 
 /** 成绩表：按总分排名，逐部分列出得分；展开一行可看每个评分项的得分与评价。 */
 export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKey: unknown }) {
@@ -72,10 +72,10 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
       }
     >
       <div className="overflow-x-auto px-2 pb-2 pt-4">
-        <div className="min-w-[980px]" role="table" aria-label="成绩表">
+        <div className="min-w-[1080px]" role="table" aria-label="成绩表">
           <div role="row" className={clsx("grid items-end gap-3 px-3 pb-2 text-[11px] text-ink-3", COLUMNS)}>
             <SortHeader label="排名" active={sort === "rank"} onClick={() => setSort("rank")} />
-            <span>小组</span>
+            <span>成员</span>
             {data.categories.map((category) => (
               <SortHeader
                 key={category.id}
@@ -103,7 +103,7 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
                 )}
               >
                 <Rank rank={row.rank} graded={row.graded} />
-                <span className="num text-[13px] font-semibold">{row.group_alias}</span>
+                <Who row={row} />
                 {data.categories.map((category) => {
                   const cell = row.categories.find((c) => c.id === category.id);
                   return (
@@ -191,6 +191,26 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
   );
 }
 
+// 成员姓名与学号取自提交的实验报告；报告里没有成员表时显示上传的文件名。
+function Who({ row }: { row: GradeRow }) {
+  if (!row.members.length)
+    return (
+      <Tip label="没能从报告里读到成员名单，这里显示的是上传的文件名">
+        <span className="block truncate text-[13px] font-semibold text-ink-2">{row.label}</span>
+      </Tip>
+    );
+  return (
+    <span className="min-w-0 space-y-0.5">
+      {row.members.map((m) => (
+        <span key={m.key} className="flex items-baseline gap-2">
+          <span className="shrink-0 text-[13px] font-semibold">{m.name}</span>
+          <span className="num truncate text-[11px] text-ink-3">{m.student_id}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function SortHeader({ label, sub, active, onClick }: { label: string; sub?: string; active: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} className={clsx("min-w-0 text-left transition-colors hover:text-ink", active && "text-ink")} title={`按“${label}”从高到低排列`}>
@@ -243,13 +263,27 @@ function Detail({ row, sheet }: { row: GradeRow; sheet: GradeSheet }) {
     <div className="border-t border-line bg-bg/40 px-5 py-5">
       <div className="mb-4 flex items-center justify-between">
         <h3 className="text-[13px] font-semibold">
-          {row.group_alias} 各部分得分与评价
+          {row.label} 各部分得分与评价
           {row.rank !== null && <span className="ml-2 font-normal text-ink-3">第 {row.rank} 名 / 共 {sheet.stats.ranked} 份{row.provisional ? "（暂计）" : ""}</span>}
         </h3>
         <Link to={`/submissions/${row.id}`} className="inline-flex items-center gap-1 text-xs text-ink-2 hover:text-accent">
           查看依据并评分 <ArrowUpRight size={13} />
         </Link>
       </div>
+      {row.members.length > 0 && (
+        <p className="mb-4 text-xs text-ink-2">
+          {[row.class_name, row.group_no && `小组 ${row.group_no}`].filter(Boolean).map((text) => (
+            <span key={text as string} className="mr-3 text-ink-3">{text}</span>
+          ))}
+          {row.members.map((m) => (
+            <span key={m.key} className="mr-3">
+              <span className="font-medium text-ink">{m.name}</span>
+              {m.student_id && <span className="num ml-1">{m.student_id}</span>}
+              {m.role && <span className="ml-1 text-ink-3">{m.role}</span>}
+            </span>
+          ))}
+        </p>
+      )}
       {!row.graded && <p className="text-[13px] text-ink-3">这份作业还没有批改。</p>}
       <div className="grid grid-cols-2 gap-x-8 gap-y-6">
         {sheet.categories.map((category) => {
