@@ -1,6 +1,6 @@
 # GraderAgent 后端
 
-按 `设计方案.md` 实现的 C 语言综合实践辅助批改后端。Python 3.11+，使用 uv；当前交付 CLI 和服务核心，尚未实现前端。
+按 `设计方案.md` 实现的 C 语言综合实践辅助批改后端。Python 3.11+，使用 uv；当前交付 CLI、服务核心，以及本机使用的 Web 管理端（`grader serve` + `web/`）。
 
 已接通配置校验与冻结、目录/ZIP 安全导入、原件归档、源码与 DOCX/PDF/CSV 抽取、代号匿名化、OpenAI 兼容 LLM、结构化适配与策略校验、bubblewrap 编译和 PTY、能力校准、CORE-01–08、引文回查、确定性评分、教师复核、审计、报告与批准后导出。SQLite 保存阶段和执行记录，同一冻结输入可复用；`--force` 或 `--from-stage` 创建新的执行记录。
 
@@ -40,6 +40,22 @@ uv run grader export <batch_id> --format all
 
 可用 `batch run --offline` 验证导入、索引和启发式构建，接口与文档判断留待复核；`--replay FILE.json` 显式使用录制的 `interpret`、`review`、`oracle` 响应。CLI 默认使用真实服务。草稿报告自动生成在 `workspace/exports/drafts/`，正式导出仅接受已批准提交。退回用 `review return ... --actor ... --reason ...`；批准后不能直接重评或改分。`review personal` 单独记录个人调整，不覆盖小组原分。
 
+## Web 管理端
+
+```bash
+cd web && npm install && npm run build && cd ..
+uv run grader serve                      # 默认 127.0.0.1:8000，输出带一次性令牌的地址
+uv run grader --workspace PATH serve --port 8765
+```
+
+`serve` 只接受本机地址。启动时在终端打印 `http://127.0.0.1:8000/#token=…`，令牌放在 URL 片段里，不进入访问日志；所有 `/api/v1` 请求须带 `Authorization: Bearer`。首次进入要求填写操作者代号，改分、批准、退回、个人调整、运行和导出都以它写入审计。`--config` 指定校验与冻结所用的配置目录（默认 `configs/course`），`--web` 指定前端构建产物目录（默认 `web/dist`，不存在时只提供 API）。
+
+页面：总览（状态、异常标记、提交 × CORE 用例矩阵、五大类得分率、近期审计）、批次（上传 ZIP、运行与五阶段实时进度、导出与下载）、复核工作台（逐项评分与改分、测试轨迹回放、证据、匿名化材料与引文定位、适配计划、阶段记录与审计）、作业配置（Rubric 结构、测试套件、策略限额、校验与冻结）、系统（环境自检、审计日志）。
+
+API 是现有服务的薄封装，门槛与 CLI 一致：未决总分为 `null`（界面显示“未决”），自动建议分不被教师分覆盖，有未决子项不能批准，未全部批准不能导出，已批准须先退回才能改分或重评。接口只返回代号：不暴露身份映射、原始路径与输入文件名，材料路径经同一套代号替换后展示；不提供原包与二进制下载。上传只接受 ZIP，大小受 `policy.max_archive_mb` 限制，导入后临时文件即删除。运行任务在后台单线程串行执行，任务状态只在进程内存中，服务重启后已完成的阶段靠缓存复用。
+
+前端开发：`uv run grader --workspace workspace/web-demo serve --token devtoken --port 8765` 后在 `web/` 下 `npm run dev`（`/api` 代理到 8765，可用 `GRADER_API` 改）。`uv run python scripts/seed_web_demo.py` 重建演示工作区：两份真实样例回放录制的适配计划且文档项保持未决，合成变体使用明确标注的夹具审查结论，全程不调用 LLM，其中的分数都不是真实成绩。前端不加载任何外部资源，字体随包分发。
+
 ## 已确认的开发口径
 
 - 无正式教师资产，`configs/course/teacher_assets/` 是本项目生成的合成开发资产，不能冒充教师金标准。参考文本模型仅用于已知格式的兼容冒烟；学生格式不兼容应转适配复核。
@@ -77,4 +93,4 @@ uv run python scripts/validate_full_grading.py --from-stage review
 
 Makefile、脚本和预编译 PE/ELF 不执行；编译始终只用白名单结构化 GCC 参数。沙箱不挂载仓库、宿主 home 或 `.env`，清空环境，无网络，启用 seccomp、CPU/内存/文件/输出限额和进程组墙钟终止。运行阶段禁止创建子进程和线程；编译阶段允许 GCC 子进程。Windows 兼容只尝试空头文件，实际平台 API 无法解决时转 `PLATFORM_DEPENDENCY`，不自动扣学生分。
 
-当前实现串行推进批次。Docker 后端、PTY 重复输出模式检测、复杂构建的多轮分组策略、学生辅助 bug 程序独立复跑、名册与实名导出、任务书冻结入口和 Web/API 均为后续工作；未声称完成设计方案的全部里程碑。实际部署还需补齐 cgroup 配额与保留期限配置。
+当前实现串行推进批次。Docker 后端、PTY 重复输出模式检测、复杂构建的多轮分组策略、学生辅助 bug 程序独立复跑、名册与实名导出、任务书冻结入口均为后续工作；Web 管理端尚无多用户账号与权限、目录导入（仅 ZIP 上传）和任务持久化；未声称完成设计方案的全部里程碑。实际部署还需补齐 cgroup 配额与保留期限配置。

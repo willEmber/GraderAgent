@@ -4,14 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 仓库现状
 
-批改后端（CLI 与服务核心）已实现并入库，前端、Web/API 尚未编写。`.env`、`references/`、`workspace/` 已在 `.gitignore` 中，不入库；两份学生样例完整入库（含真实姓名与预编译 `.exe`），远程仓库须保持私有。
+批改后端（CLI 与服务核心）、管理端 API 与 Web 前端已实现并入库。`.env`、`references/`、`workspace/` 已在 `.gitignore` 中，不入库；两份学生样例完整入库（含真实姓名与预编译 `.exe`），远程仓库须保持私有。
 
 代码与配置：
 
 - `grader/`：后端包，模块划分见“架构”一节。
+- `web/`：管理端前端（Vite + React + TypeScript + Tailwind v4 + Motion + ECharts），构建产物 `web/dist` 不入库，由 `grader serve` 同源托管。
 - `configs/course/`：本课程的 `assignment.yaml`、`rubric.yaml`、`tests.yaml`、`policy.yaml`（均带 `draft: true`）和 `teacher_assets/`。后者是本项目生成的**合成开发资产**，不是教师金标准。
 - `fixtures/synthetic/engine.c`：合成提交的母版，pytest 在临时目录由它派生各类变体；不是课程参考实现。
-- `tests/`、`scripts/`：pytest 用例，以及两个针对真实样例的验证脚本。
+- `tests/`、`scripts/`：pytest 用例、两个针对真实样例的验证脚本，以及生成前端演示工作区的 `seed_web_demo.py`（不调 LLM，其中分数不是真实成绩）。
 - `workspace/`：运行时工作区（SQLite、原包归档、抽取树、草稿与导出），默认在仓库根目录，可用顶层选项 `--workspace PATH` 改到别处。
 
 文档与输入材料：
@@ -33,10 +34,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 自检：`uv run grader doctor`；连同 LLM 服务一起检查加 `--llm`
 - 测试：`uv run pytest -q`；单个用例 `uv run pytest tests/test_security.py -k <关键字>`。标记 `sandbox` 的用例需要命名空间权限，否则明确跳过。pytest 不调用真实 LLM（`live` 标记已在 `pyproject.toml` 声明，目前没有用例使用）。
 - 检查：`uv run ruff check grader tests scripts`；`uv run ruff format --check grader tests scripts`
-- CLI：`uv run grader --help`，子命令为 `assignment init|validate|freeze`、`batch create|run|status`、`submission show`、`review show|set|approve|return|personal`、`export`、`doctor`。一次完整批改的命令序列见 `README.md`。
+- CLI：`uv run grader --help`，子命令为 `assignment init|validate|freeze`、`batch create|run|status`、`submission show`、`review show|set|approve|return|personal`、`export`、`doctor`、`serve`。一次完整批改的命令序列见 `README.md`。
 - 重跑：`batch run` 对同一冻结输入复用已成功的阶段；`--force` 或 `--from-stage <index|interpret|execute|review|score>` 创建新的执行记录。`--offline` 不调 LLM，`--replay FILE.json` 使用录制的响应。
 - 真实样例回归（录制的适配夹具，不调 LLM）：`uv run python scripts/check_samples.py`
 - 真实样例实时批改（调用 `.env` 中的 LLM）：`uv run python scripts/validate_full_grading.py [--from-stage review]`
+- 管理端：`cd web && npm install && npm run build`，然后 `uv run grader serve`（只监听本机，终端输出带一次性令牌的地址）。前端开发用 `uv run python scripts/seed_web_demo.py` 生成 `workspace/web-demo`，以 `serve --token devtoken --port 8765` 启动后在 `web/` 下 `npm run dev`；`npm run build` 含 `tsc` 类型检查。
 
 在受限的开发工具里 uv 默认缓存目录不可写时，加 `UV_CACHE_DIR=/tmp/grader-uv-cache`。
 
@@ -82,7 +84,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 架构
 
-选型已定：设计方案 §0 采用方案 B（自建 Python 核心 + 独立沙箱 Worker），不 fork 任何参考项目。技术栈为 Python、typer、pydantic、SQLAlchemy + SQLite、httpx（OpenAI 兼容接口）、bubblewrap + seccomp 沙箱、C11/GCC。图形管理端与管理 API 属于 P1，尚未开始。
+选型已定：设计方案 §0 采用方案 B（自建 Python 核心 + 独立沙箱 Worker），不 fork 任何参考项目。技术栈为 Python、typer、pydantic、SQLAlchemy + SQLite、httpx（OpenAI 兼容接口）、bubblewrap + seccomp 沙箱、C11/GCC。管理端为 FastAPI JSON API + `web/` 下的独立 SPA（偏离设计方案原定的 Jinja 页面）。
 
 流水线按“确定性组件”与“LLM 组件”划分，这是整个设计的核心边界：
 
@@ -97,7 +99,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Scoring Engine | 确定性 | `scoring.py` | 按冻结 Rubric 汇总分数与待复核标记 |
 | 复核与导出 | 确定性 | `reviewer.py`、`exporter.py` | 教师覆分、批准/退回、个人调整、审计、报告与 CSV 导出 |
 
-其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
+其余模块：`cli.py`（typer 入口）、`pipeline.py`（阶段调度与缓存复用）、`config.py`（配置加载、校验、冻结）、`domain.py`（pydantic 模型）、`store.py`（SQLite 与工作区文件）、`llm.py`（Provider 接入、结构化输出、候选模型回退）。`api.py` 是管理端 API：对上述服务的薄封装，不重写业务规则；令牌鉴权、只返回代号（不暴露 `identity_map`、原始路径）、运行任务走进程内单线程队列。CLI 与 API 共用 `pipeline.run_each` 和 `pipeline.environment_checks`。注意 `review.py` 是 LLM 证据审查阶段，`reviewer.py` 是教师复核服务，两者不要混淆。
 
 `pipeline.py` 中每份提交依次经过五个阶段：`index → interpret → execute → review → score`，阶段结果按输入摘要缓存。批次内串行推进。
 
@@ -111,7 +113,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 存储是若干张结构相同的通用表（`id`、`parent_id`、`created_at`、JSON `data`），领域对象以 pydantic 模型序列化进 `data`，不是说明书 §9.2 那样一对象一表。
 
-尚未实现（完整清单见 `README.md` 末段）：Docker 沙箱后端、批次并发、名册管理与实名导出、任务书冻结入口、Web/API、学生辅助 bug 程序的独立复跑、cgroup 配额与保留期限配置。
+尚未实现（完整清单见 `README.md` 末段）：Docker 沙箱后端、批次并发、名册管理与实名导出、任务书冻结入口、管理端的多用户权限与任务持久化、学生辅助 bug 程序的独立复跑、cgroup 配额与保留期限配置。
 
 ## 不可妥协的设计约束
 

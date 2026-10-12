@@ -98,7 +98,7 @@ export function CodeView({
     <div
       ref={container}
       className="overflow-auto rounded-xl border border-line bg-bg font-mono text-[12.5px] leading-[1.65]"
-      style={{ maxHeight }}
+      style={{ maxHeight, fontVariantLigatures: "none" }}
     >
       <pre className="min-w-max py-3">
         {tokens.map((line, index) => {
@@ -112,8 +112,8 @@ export function CodeView({
               style={marked ? { boxShadow: "inset 2px 0 0 var(--accent)" } : undefined}
             >
               <span
-                className="num sticky left-0 shrink-0 select-none bg-bg pl-3 pr-4 text-right text-ink-3"
-                style={{ minWidth: `${width + 3}ch`, background: marked ? "var(--surface-2)" : undefined }}
+                className="sticky left-0 box-content shrink-0 select-none bg-bg pl-3 pr-4 text-right text-ink-3"
+                style={{ width: `${width}ch`, background: marked ? "var(--surface-2)" : undefined }}
               >
                 {n}
               </span>
