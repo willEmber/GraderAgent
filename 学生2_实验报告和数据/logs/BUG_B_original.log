@@ -1,0 +1,3 @@
+prediction_before=0.6456563062
+prediction_after=1.0000000000
+Task: save + restore training scaler along with weights and bias.

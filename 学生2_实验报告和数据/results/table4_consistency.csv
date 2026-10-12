@@ -1,0 +1,7 @@
+﻿check_item,value,note
+保存前预测概率 p1,0.0742812554,sample.csv 第1条
+重新加载后预测概率 p2,0.0742812554,sample.csv 第1条
+|p1-p2|,0.000e+00,阈值 1e-12
+全测试集最大绝对偏差,0.000e+00,test.csv 60 条(x1 vs x2)
+预测类别是否全部一致,是,test.csv 60 条
+模型参数与归一化参数,完全一致,saved_model.txt vs reference_model.txt

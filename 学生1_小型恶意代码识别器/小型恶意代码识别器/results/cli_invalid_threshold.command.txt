@@ -1,0 +1,2 @@
+./build/recognizer.exe --evaluate reference_model.txt data/test.csv nan
+exit_code=2

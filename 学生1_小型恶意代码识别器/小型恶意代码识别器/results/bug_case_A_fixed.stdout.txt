@@ -1,0 +1,2 @@
+fixed_invalid_result=3; expected=3
+fixed_valid_result=0; expected=0

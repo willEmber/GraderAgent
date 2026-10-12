@@ -1,0 +1,12 @@
+C:\Users\Sunny\下载\实验课作业\小型恶意代码识别器_完成版\build\recognizer.exe
+exit_code=0
+stdin:
+abc
+1
+data/sample.csv
+3
+models/trained_model.txt
+8
+0.5
+5
+0

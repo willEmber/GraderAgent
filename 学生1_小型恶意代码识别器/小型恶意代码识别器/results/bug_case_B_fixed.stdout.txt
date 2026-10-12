@@ -1,0 +1,3 @@
+prediction_before=0.6456563062
+prediction_after=0.6456563062
+absolute_delta=0

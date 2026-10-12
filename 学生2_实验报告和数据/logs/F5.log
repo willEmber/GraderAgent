@@ -1,0 +1,2 @@
+SELFTEST samples=60 max_abs_diff=0.000e+00 label_all_same=yes
+CONSISTENT=true

@@ -1,0 +1,1 @@
+ERROR row=0 field=data/invalid/T01_does_not_exist.csv: cannot open CSV file

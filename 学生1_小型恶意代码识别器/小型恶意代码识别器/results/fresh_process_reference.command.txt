@@ -1,0 +1,2 @@
+./build/recognizer.exe --predict models/reference_roundtrip.txt data/sample.csv
+exit_code=0

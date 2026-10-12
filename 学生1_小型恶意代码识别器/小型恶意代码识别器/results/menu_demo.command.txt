@@ -1,0 +1,14 @@
+./build/recognizer.exe
+exit_code=0
+stdin:
+abc
+1
+data/sample.csv
+5
+3
+reference_model.txt
+5
+7
+models/menu_saved.txt
+0
+

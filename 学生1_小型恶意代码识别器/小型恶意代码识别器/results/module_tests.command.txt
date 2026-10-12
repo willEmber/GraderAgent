@@ -1,0 +1,2 @@
+./build/test_recognizer.exe
+exit_code=0

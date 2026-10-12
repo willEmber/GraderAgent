@@ -1,0 +1,1 @@
+METRICS threshold=0.50 count=60 TP=12 TN=29 FP=8 FN=11 accuracy=0.6833333333 precision=0.6000000000 recall=0.5217391304

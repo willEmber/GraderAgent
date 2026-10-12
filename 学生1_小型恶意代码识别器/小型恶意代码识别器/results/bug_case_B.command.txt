@@ -1,0 +1,2 @@
+./build/bug_case_B.exe
+exit_code=0

@@ -1,0 +1,2 @@
+./build/recognizer.exe --train data/train.csv models/trained_model.txt
+exit_code=0

@@ -1,0 +1,2 @@
+./build/recognizer.exe --train data/predict.csv models/should_not_exist.txt
+exit_code=2

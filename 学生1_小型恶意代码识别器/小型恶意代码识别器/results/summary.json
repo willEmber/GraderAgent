@@ -1,0 +1,125 @@
+{
+  "date": "2026-10-10",
+  "compiler": "GCC 15.2.0 MinGW x86_64 win32 seh",
+  "module_tests": {
+    "passed": 70,
+    "failed": 0
+  },
+  "process_checks": 8,
+  "process_checks_failed": 0,
+  "reference_max_error": 4.012012944087928e-11,
+  "roundtrip_max_delta": 0.0,
+  "fresh_process_predictions_exactly_equal": true,
+  "training_loss": [
+    {
+      "step": 0,
+      "loss": 0.69314718056
+    },
+    {
+      "step": 1000,
+      "loss": 0.591618504275
+    },
+    {
+      "step": 2000,
+      "loss": 0.567882596416
+    },
+    {
+      "step": 3000,
+      "loss": 0.55950244163
+    },
+    {
+      "step": 4000,
+      "loss": 0.555977946684
+    },
+    {
+      "step": 5000,
+      "loss": 0.554354486981
+    }
+  ],
+  "metrics": [
+    {
+      "model": "reference",
+      "threshold": 0.3,
+      "count": 60,
+      "TP": 20,
+      "TN": 19,
+      "FP": 18,
+      "FN": 3,
+      "accuracy": 0.65,
+      "precision": 0.5263157895,
+      "recall": 0.8695652174
+    },
+    {
+      "model": "reference",
+      "threshold": 0.5,
+      "count": 60,
+      "TP": 12,
+      "TN": 29,
+      "FP": 8,
+      "FN": 11,
+      "accuracy": 0.6833333333,
+      "precision": 0.6,
+      "recall": 0.5217391304
+    },
+    {
+      "model": "reference",
+      "threshold": 0.7,
+      "count": 60,
+      "TP": 4,
+      "TN": 36,
+      "FP": 1,
+      "FN": 19,
+      "accuracy": 0.6666666667,
+      "precision": 0.8,
+      "recall": 0.1739130435
+    },
+    {
+      "model": "trained",
+      "threshold": 0.3,
+      "count": 60,
+      "TP": 17,
+      "TN": 20,
+      "FP": 17,
+      "FN": 6,
+      "accuracy": 0.6166666667,
+      "precision": 0.5,
+      "recall": 0.7391304348
+    },
+    {
+      "model": "trained",
+      "threshold": 0.5,
+      "count": 60,
+      "TP": 12,
+      "TN": 28,
+      "FP": 9,
+      "FN": 11,
+      "accuracy": 0.6666666667,
+      "precision": 0.5714285714,
+      "recall": 0.5217391304
+    },
+    {
+      "model": "trained",
+      "threshold": 0.7,
+      "count": 60,
+      "TP": 6,
+      "TN": 35,
+      "FP": 2,
+      "FN": 17,
+      "accuracy": 0.6833333333,
+      "precision": 0.75,
+      "recall": 0.2608695652
+    }
+  ],
+  "bug_case_outputs": {
+    "bug_case_A": "buggy_result=0; correct_result=3 (invalid byte_ff_ratio)\nTask: inspect features[3]/[4], fix the check, rerun tests.\n",
+    "bug_case_A_fixed": "fixed_invalid_result=3; expected=3\nfixed_valid_result=0; expected=0\n",
+    "bug_case_B": "prediction_before=0.6456563062\nprediction_after=1.0000000000\nTask: save + restore training scaler along with weights and bias.\n",
+    "bug_case_B_fixed": "prediction_before=0.6456563062\nprediction_after=0.6456563062\nabsolute_delta=0\n"
+  },
+  "training": {
+    "steps": 5000,
+    "learning_rate": 0.1,
+    "initial_weights": 0,
+    "regularization": "none"
+  }
+}

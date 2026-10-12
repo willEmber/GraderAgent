@@ -1,0 +1,2 @@
+C:\Users\Sunny\下载\实验课作业\小型恶意代码识别器_完成版\build\test_recognizer.exe
+exit_code=0

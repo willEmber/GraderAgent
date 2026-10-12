@@ -1,0 +1,2 @@
+./build/recognizer.exe --predict models/trained_model.txt data/predict.csv
+exit_code=0

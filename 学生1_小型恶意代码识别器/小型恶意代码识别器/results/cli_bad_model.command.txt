@@ -1,0 +1,2 @@
+./build/recognizer.exe --predict data/invalid/T10_bad_model.txt data/sample.csv
+exit_code=2

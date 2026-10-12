@@ -1,0 +1,113 @@
+PASS T01 T01_does_not_exist.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T02 T02_empty.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T03 T03_invalid_label.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T04 T04_byte00_over1.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T05 T05_byteff_negative.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T06 T06_nonnumeric.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T07 T07_missing_column.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T08 T08_negative_size.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T09 T09_exceeds_capacity.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T10 T10_bad_model.txt expected=reject
+PASS failed_model_is_unavailable
+PASS T11 T11_nonfinite.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T12 T12_entropy_over8.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T13 T13_extra_column.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T14 T14_fractional_string_count.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T15 T15_missing_field.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T16 T16_invalid_header.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T17 T17_valid_edge.csv expected=accept
+PASS T18 T18_non_integer_label.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T19 T19_blank_line.csv expected=reject
+PASS failed_CSV_has_no_partial_data
+PASS T20 T20_extra_whitespace.csv expected=accept
+PASS sample_has_8_labeled_rows
+DATASET count=8 has_labels=1 benign=4 suspicious=4
+PASS reject_prediction_before_model_available
+PASS reject_saving_unavailable_model
+PASS load_reference_model
+REFERENCE max_probability_error=4.0120129440879282e-11 tolerance=1e-9
+PASS all_8_reference_probabilities_and_labels_match
+PASS save_load_reference_model
+ROUNDTRIP max_probability_delta=0 tolerance=1e-12
+PASS reference_roundtrip_prediction_consistency
+PASS all_weights_bias_scaler_roundtrip_exactly
+PASS do_not_clamp_above_training_range
+PASS do_not_clamp_below_training_range
+PASS constant_feature_maps_to_zero
+PASS sigmoid_extreme_values_are_finite
+PASS reject_garbage_infinity_overflow_empty_token
+PASS accept_surrounding_numeric_whitespace
+PASS reject_header_only_dataset
+PASS reject_negative_label
+PASS reject_nonfinite_model_and_clear_previous_model
+PASS reject_reversed_scaler_range
+PASS load_20_unlabeled_prediction_rows
+PASS reject_training_without_labels
+PASS reload_reference_model
+PASS reject_evaluation_without_labels
+index,true_label,probability,pred_label
+1,NA,0.21706232346180665,0
+2,NA,0.57672885354555892,1
+3,NA,0.30149013093747401,0
+4,NA,0.89772272076154136,1
+5,NA,0.44014039623365647,0
+6,NA,0.29890550680037742,0
+7,NA,0.4778282161250621,0
+8,NA,0.42482549349289128,0
+9,NA,0.72569766450519446,1
+10,NA,0.48996860391826691,0
+11,NA,0.66756048458888295,1
+12,NA,0.2469347931090401,0
+13,NA,0.13278636726568266,0
+14,NA,0.35124128541930555,0
+15,NA,0.36632197466745708,0
+16,NA,0.30998016933254707,0
+17,NA,0.63191303669225074,1
+18,NA,0.25586786269525985,0
+19,NA,0.15124638830945575,0
+20,NA,0.37975735893629758,0
+PASS predict_unlabeled_dataset
+PASS training_dataset_count
+PASS test_dataset_count
+TRAIN count=160 steps=5000 learning_rate=0.100 initial_weights=0
+LOSS step=0 value=0.693147180560
+LOSS step=1000 value=0.591618504275
+LOSS step=2000 value=0.567882596416
+LOSS step=3000 value=0.559502441630
+LOSS step=4000 value=0.555977946684
+LOSS step=5000 value=0.554354486981
+TRAIN complete
+PASS full_batch_training_completes
+PASS training_preserves_raw_features
+METRICS threshold=0.50 count=60 TP=12 TN=28 FP=9 FN=11 accuracy=0.6666666667 precision=0.5714285714 recall=0.5217391304
+PASS held_out_test_metrics_account_for_all_60_rows
+PASS evaluation_does_not_refit_scaler
+PASS trained_model_roundtrip
+TRAINED_ROUNDTRIP max_probability_delta=0
+PASS trained_model_all_60_roundtrip_predictions_match
+TRAIN count=2 steps=5000 learning_rate=0.100 initial_weights=0
+LOSS step=0 value=0.693147180560
+LOSS step=1000 value=0.053857626581
+LOSS step=2000 value=0.026440231055
+LOSS step=3000 value=0.017425468197
+LOSS step=4000 value=0.012973332143
+LOSS step=5000 value=0.010325798952
+TRAIN complete
+PASS training_learns_known_two_point_problem_with_constant_features
+TEST_SUMMARY passed=70 failed=0

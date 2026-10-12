@@ -1,0 +1,3 @@
+SAMPLES=8
+CONFUSION TP=4 TN=4 FP=0 FN=0
+METRICS accuracy=1.000000 precision=1.000000 recall=1.000000 specificity=1.000000 f1=1.000000

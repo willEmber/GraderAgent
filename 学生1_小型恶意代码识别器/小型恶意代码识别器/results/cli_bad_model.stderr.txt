@@ -1,0 +1,1 @@
+ERROR row=0 field=data/invalid/T10_bad_model.txt: invalid or incomplete model

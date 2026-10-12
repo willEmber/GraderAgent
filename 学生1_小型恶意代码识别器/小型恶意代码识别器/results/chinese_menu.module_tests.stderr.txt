@@ -1,0 +1,25 @@
+ERROR row=0 field=data/invalid/T01_does_not_exist.csv: cannot open CSV file
+ERROR row=0 field=dataset: empty dataset
+ERROR row=2 field=label: label must be numeric 0 or 1
+ERROR row=2 field=byte_00_ratio: must be in [0,1]
+ERROR row=2 field=byte_ff_ratio: must be in [0,1]
+ERROR row=2 field=entropy: missing, invalid or non-finite number
+ERROR row=2 field=CSV: wrong column count or blank data line
+ERROR row=2 field=file_size: must be non-negative
+ERROR row=514 field=dataset: capacity exceeded (MAX_SAMPLES=512)
+ERROR row=0 field=data/invalid/T10_bad_model.txt: invalid or incomplete model
+ERROR row=2 field=entropy: missing, invalid or non-finite number
+ERROR row=2 field=entropy: must be in [0,8]
+ERROR row=2 field=CSV: wrong column count or blank data line
+ERROR row=2 field=string_count: must be a non-negative integer
+ERROR row=2 field=byte_00_ratio: missing, invalid or non-finite number
+ERROR row=1 field=header: invalid header name or order
+ERROR row=2 field=label: label must be numeric 0 or 1
+ERROR row=3 field=CSV: wrong column count or blank data line
+ERROR row=0 field=model: model unavailable or invalid
+ERROR row=0 field=dataset: empty dataset
+ERROR row=2 field=label: label must be numeric 0 or 1
+ERROR row=0 field=results/nonfinite_model.txt: invalid or incomplete model
+ERROR row=0 field=results/reversed_scaler.txt: invalid or incomplete model
+ERROR row=0 field=scaler: labeled training data required
+ERROR row=0 field=dataset: evaluation requires labels

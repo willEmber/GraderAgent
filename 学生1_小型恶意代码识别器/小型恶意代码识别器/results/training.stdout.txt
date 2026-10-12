@@ -1,0 +1,10 @@
+DATASET count=160 has_labels=1 benign=90 suspicious=70
+TRAIN count=160 steps=5000 learning_rate=0.100 initial_weights=0
+LOSS step=0 value=0.693147180560
+LOSS step=1000 value=0.591618504275
+LOSS step=2000 value=0.567882596416
+LOSS step=3000 value=0.559502441630
+LOSS step=4000 value=0.555977946684
+LOSS step=5000 value=0.554354486981
+TRAIN complete
+MODEL saved=models/trained_model.txt
