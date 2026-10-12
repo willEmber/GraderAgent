@@ -1,0 +1,373 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import clsx from "clsx";
+import { Check, ChevronDown, Lock, PencilLine, UserRoundCheck } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Meter } from "../../components/charts";
+import { Button, ease, ErrorNote, Field, Input, Pill, Tag, Textarea, Tip, useToast } from "../../components/ui";
+import { type Criterion, post, type Score, type SubmissionDetail } from "../../lib/api";
+import { fmtScore, levelInfo, testStatus } from "../../lib/format";
+import { CitationChip, EvidenceChip, useWorkbenchNav } from "./shared";
+
+const sourceLabel: Record<Criterion["source"], string> = {
+  tests: "教师测试",
+  finding: "材料审查",
+  teacher_only: "仅教师填写",
+};
+
+export function ScoresTab({ data, locked }: { data: SubmissionDetail; locked: string | null }) {
+  const scores = useMemo(() => new Map(data.scores.map((s) => [s.id, s])), [data.scores]);
+  const order = useMemo(
+    () => data.rubric.categories.flatMap((c) => c.items.map((i) => i.id)).filter((id) => scores.has(id)),
+    [data.rubric, scores],
+  );
+  const [focused, setFocused] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  // J / K 在子项间移动，E 打开改分；输入框内不拦截。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (target.closest("input, textarea, [role=dialog]") || event.metaKey || event.ctrlKey) return;
+      const index = focused ? order.indexOf(focused) : -1;
+      if (event.key === "j") setFocused(order[Math.min(order.length - 1, index + 1)]);
+      else if (event.key === "k") setFocused(order[Math.max(0, index - 1)]);
+      else if (event.key === "e" && focused && !locked) {
+        event.preventDefault();
+        setEditing(focused);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focused, order, locked]);
+
+  if (data.scores.length === 0)
+    return (
+      <div className="card px-6 py-12 text-center text-[13px] text-ink-3">
+        这份提交还没有评分结果。{data.import_error ? `导入被拒绝：${data.import_error}` : "请先在批次页运行批改。"}
+      </div>
+    );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between text-xs text-ink-3">
+        <span>自动建议分始终保留；教师分单独记录并写入审计。</span>
+        <span className="flex items-center gap-1.5">
+          <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">J</kbd>
+          <kbd className="rounded border border-line bg-surface-2 px-1 font-mono">K</kbd> 切换子项
+          <kbd className="ml-1.5 rounded border border-line bg-surface-2 px-1 font-mono">E</kbd> 改分
+        </span>
+      </div>
+      {data.rubric.categories.map((category) => {
+        const items = category.items.filter((item) => scores.has(item.id));
+        const values = items.map((item) => scores.get(item.id)!);
+        const resolved = values.every((s) => (s.teacher_score ?? s.suggested_score) !== null);
+        const points = values.reduce((sum, s) => sum + (s.teacher_score ?? s.suggested_score ?? s.resolved_points), 0);
+        const open = !collapsed.has(category.id);
+        return (
+          <section key={category.id} className="card overflow-hidden">
+            <button
+              className="flex w-full items-center gap-4 px-5 py-4 text-left"
+              aria-expanded={open}
+              onClick={() =>
+                setCollapsed((set) => {
+                  const next = new Set(set);
+                  if (next.has(category.id)) next.delete(category.id);
+                  else next.add(category.id);
+                  return next;
+                })
+              }
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-4">
+                  <h2 className="text-[15px] font-semibold tracking-tight">{category.title}</h2>
+                  <span className="num shrink-0 text-[13px]">
+                    {!resolved && <span className="mr-1 text-xs text-ink-3">已确定</span>}
+                    <span className="text-lg font-semibold">{fmtScore(points)}</span>
+                    <span className="text-ink-3"> / {category.max_score}</span>
+                  </span>
+                </div>
+                <div className="mt-2.5">
+                  <Meter value={points} max={category.max_score} partial={!resolved} tone={resolved ? "accent" : "warn"} />
+                </div>
+              </div>
+              <ChevronDown size={16} className={clsx("shrink-0 text-ink-3 transition-transform", !open && "-rotate-90")} />
+            </button>
+            <AnimatePresence initial={false}>
+              {open && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.3, ease }}
+                  className="overflow-hidden"
+                >
+                  <div className="border-t border-line">
+                    {items.map((item) => (
+                      <ScoreItem
+                        key={item.id}
+                        data={data}
+                        score={scores.get(item.id)!}
+                        criteria={item.criteria}
+                        focused={focused === item.id}
+                        editing={editing === item.id}
+                        locked={locked}
+                        onFocus={() => setFocused(item.id)}
+                        onEdit={(value) => setEditing(value ? item.id : null)}
+                      />
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function ScoreItem({
+  data,
+  score,
+  criteria,
+  focused,
+  editing,
+  locked,
+  onFocus,
+  onEdit,
+}: {
+  data: SubmissionDetail;
+  score: Score;
+  criteria: Criterion[];
+  focused: boolean;
+  editing: boolean;
+  locked: string | null;
+  onFocus: () => void;
+  onEdit: (editing: boolean) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const nav = useWorkbenchNav();
+  const evidence = useMemo(() => new Map(data.evidence.map((e) => [e.id, e])), [data.evidence]);
+  const runTests = useMemo(
+    () => new Map(data.teacher_tests.flatMap((t) => t.run_ids.map((run) => [run, t.id] as const))),
+    [data.teacher_tests],
+  );
+  const findings = new Map(data.findings.map((f) => [f.criterion_id, f]));
+  const tests = new Map(data.teacher_tests.map((t) => [t.id, t]));
+  const teacherOnly = criteria.some((c) => c.source === "teacher_only");
+  const effective = score.teacher_score ?? score.suggested_score;
+
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [focused]);
+
+  // 同一证据只列一次。
+  const refs = score.evidence_refs
+    .map((id) => evidence.get(id))
+    .filter((e): e is NonNullable<typeof e> => Boolean(e))
+    .filter((e, i, all) => all.findIndex((x) => x.path === e.path && x.line_or_section === e.line_or_section && x.test_id === e.test_id) === i);
+
+  return (
+    <div
+      ref={ref}
+      onClick={onFocus}
+      className={clsx(
+        "relative border-b border-line px-5 py-4 transition-colors last:border-b-0",
+        focused && "bg-surface-2/60",
+      )}
+    >
+      {focused && <motion.span layoutId="score-focus" className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
+      <div className="flex items-start gap-6">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[13px] font-semibold">{score.title}</h3>
+            {score.teacher_score !== null ? (
+              <Pill tone="good">教师已评</Pill>
+            ) : score.review_status === "NEEDS_REVIEW" ? (
+              <Pill tone="warn">{score.suggested_score === null ? "待教师评分" : "须人工复核"}</Pill>
+            ) : (
+              <Pill tone="info">建议分待确认</Pill>
+            )}
+            {teacherOnly && (
+              <Tip label="答辩与个人表现只能由教师填写，系统不会依据上传材料推断。">
+                <span><Tag><UserRoundCheck size={11} className="mr-1" />含教师专评</Tag></span>
+              </Tip>
+            )}
+          </div>
+
+          <ul className="mt-3 space-y-2.5">
+            {criteria.map((criterion) => {
+              const finding = findings.get(criterion.id);
+              return (
+                <li key={criterion.id} className="text-[13px]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="num w-9 shrink-0 text-xs text-ink-3">{criterion.points} 分</span>
+                    <Tag>{sourceLabel[criterion.source]}</Tag>
+                    {criterion.source === "tests" &&
+                      criterion.cases.map((id) => {
+                        const test = tests.get(id);
+                        return (
+                          <button key={id} onClick={() => nav.openTest(id)} className="hover:opacity-80">
+                            <Pill tone={test ? testStatus[test.status].tone : "idle"}>
+                              {id} {test ? testStatus[test.status].label : "无记录"}
+                            </Pill>
+                          </button>
+                        );
+                      })}
+                    {criterion.source === "finding" && finding && (
+                      <Pill tone={levelInfo[finding.level].tone}>{levelInfo[finding.level].label}</Pill>
+                    )}
+                    {criterion.source === "finding" && finding && !finding.verified && finding.level !== "insufficient_evidence" && (
+                      <Tag>引文未通过回查</Tag>
+                    )}
+                  </div>
+                  {criterion.source === "finding" && finding && (
+                    <div className="ml-11 mt-1.5">
+                      <p className="text-ink-2">{finding.rationale}</p>
+                      {finding.citations.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {finding.citations.map((c, i) => <CitationChip key={i} citation={c} />)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {criterion.source === "teacher_only" && (
+                    <p className="ml-11 mt-1 text-xs text-ink-3">系统不评价此项，请依据答辩与现场表现填写。</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {refs.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-ink-3">证据</span>
+              {refs.slice(0, 8).map((e) => <EvidenceChip key={e.id} evidence={e} tests={runTests} />)}
+              {refs.length > 8 && (
+                <button className="text-[11px] text-ink-3 hover:text-accent" onClick={() => nav.setTab("evidence")}>
+                  另有 {refs.length - 8} 条
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-start gap-5">
+          <Figure label="自动建议" value={score.suggested_score} max={score.max_score} pending="未决" sub={score.suggested_score === null ? `已确定 ${fmtScore(score.resolved_points)}` : undefined} muted={score.teacher_score !== null} />
+          <Figure label="教师分" value={score.teacher_score} max={score.max_score} pending="—" strong />
+          <Tip label={locked ?? "修改教师分（需填写原因）"}>
+            <span>
+              <Button
+                size="sm"
+                variant={effective === null ? "primary" : "secondary"}
+                icon={locked ? <Lock size={12} /> : <PencilLine size={12} />}
+                disabled={Boolean(locked)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit(!editing);
+                }}
+              >
+                {effective === null ? "评分" : "改分"}
+              </Button>
+            </span>
+          </Tip>
+        </div>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {editing && !locked && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.25, ease }}
+            className="overflow-hidden"
+          >
+            <ScoreForm submission={data.submission_id} score={score} onClose={() => onEdit(false)} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function Figure({
+  label,
+  value,
+  max,
+  pending,
+  sub,
+  strong,
+  muted,
+}: {
+  label: string;
+  value: number | null;
+  max: number;
+  pending: string;
+  sub?: string;
+  strong?: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <div className="w-[76px] text-right">
+      <div className="text-[11px] text-ink-3">{label}</div>
+      <div className={clsx("num mt-0.5 text-[17px] leading-tight", strong && value !== null && "font-semibold", muted && "text-ink-3")}>
+        {value === null ? <span className="text-ink-3">{pending}</span> : fmtScore(value)}
+        {value !== null && <span className="text-xs font-normal text-ink-3"> / {max}</span>}
+      </div>
+      {sub && <div className="num mt-0.5 text-[11px] text-ink-3">{sub}</div>}
+    </div>
+  );
+}
+
+function ScoreForm({ submission, score, onClose }: { submission: string; score: Score; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [value, setValue] = useState(String(score.teacher_score ?? score.suggested_score ?? ""));
+  const [reason, setReason] = useState("");
+  const number = Number(value);
+  const valid = value.trim() !== "" && Number.isFinite(number) && number >= 0 && number <= score.max_score;
+  const save = useMutation({
+    mutationFn: () => post<SubmissionDetail>(`/submissions/${submission}/scores/${score.id}`, { score: number, reason: reason.trim() }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["submission", submission], updated);
+      queryClient.invalidateQueries({ queryKey: ["submission-audit", submission] });
+      queryClient.invalidateQueries({ queryKey: ["overview"] });
+      toast("ok", `已记录「${score.title}」教师分 ${number}`);
+      onClose();
+    },
+  });
+  return (
+    <form
+      className="mt-4 grid grid-cols-[140px_1fr_auto] items-end gap-3 rounded-xl border border-line bg-surface-2 p-3.5"
+      onClick={(e) => e.stopPropagation()}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid && reason.trim()) save.mutate();
+      }}
+    >
+      <Field label="教师分" hint={`0 – ${score.max_score}`}>
+        <Input
+          autoFocus
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          aria-invalid={!valid}
+          className={clsx("num", !valid && value !== "" && "border-bad")}
+        />
+      </Field>
+      <Field label="原因" hint="必填，写入审计记录">
+        <Textarea rows={1} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：依据答辩与分工材料复核" className="min-h-9 resize-y" />
+      </Field>
+      <div className="flex gap-2">
+        <Button type="button" variant="ghost" onClick={onClose}>取消</Button>
+        <Button type="submit" variant="primary" icon={<Check size={14} />} loading={save.isPending} disabled={!valid || !reason.trim()}>
+          保存
+        </Button>
+      </div>
+      {save.error && <div className="col-span-3"><ErrorNote error={save.error} /></div>}
+    </form>
+  );
+}
