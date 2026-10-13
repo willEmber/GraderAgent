@@ -8,6 +8,8 @@ from conftest import synthetic
 from fastapi.testclient import TestClient
 
 from grader.api import create_app
+from grader.config import init_config
+from grader.store import Store
 
 ACCOUNT = ("teacher", "correct horse")
 
@@ -248,6 +250,18 @@ def test_only_the_latest_batch_survives_a_restart(course, tmp_path):
     assert [row["id"] for row in store.list("batch")] == [batch]
     assert [row["id"] for row in store.list("submission")] == [kept]
     assert not (store.root / "extracted" / old).exists()
+
+
+def test_empty_workspace_enables_the_configuration_on_start(tmp_path):
+    init_config(tmp_path / "configs")
+    store = Store(tmp_path / "workspace")
+    create_app(store, ACCOUNT, tmp_path / "configs")
+    create_app(store, ACCOUNT, tmp_path / "configs")
+    assert len(store.list("assignment")) == 1
+    # A broken or missing configuration must not keep the server from starting.
+    empty = Store(tmp_path / "other")
+    create_app(empty, ACCOUNT, tmp_path / "missing")
+    assert empty.list("assignment") == []
 
 
 def test_wrong_password_is_rejected_then_throttled_and_logout_ends_session(client):

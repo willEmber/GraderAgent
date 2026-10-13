@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import shutil
@@ -222,6 +223,14 @@ def create_app(
     app = FastAPI(title="GraderAgent", docs_url=None, redoc_url=None, openapi_url=None)
     jobs = Jobs(store)
     reviewer.keep_latest_batch(store)
+    if not store.list("assignment"):
+        # A fresh workspace (e.g. a new deployment) starts with the checked-in configuration enabled.
+        try:
+            freeze(store, config_dir)
+        except Exception as exc:  # the teacher can still see the error via /assignments/validate
+            logging.getLogger(__name__).warning(
+                "未能自动启用评分标准 %s：%s: %s", config_dir, type(exc).__name__, exc
+            )
 
     sessions: dict[str, tuple[str, float]] = {}
     failures: list[float] = []
