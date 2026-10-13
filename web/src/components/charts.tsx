@@ -21,7 +21,7 @@ echarts.use([
 ]);
 
 export type Theme = "dark" | "light";
-export const ThemeContext = createContext<Theme>("dark");
+export const ThemeContext = createContext<Theme>("light");
 
 /** 读取当前主题下的设计令牌，供 canvas 图表使用。 */
 export function useTokens() {

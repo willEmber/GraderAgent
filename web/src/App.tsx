@@ -11,17 +11,24 @@ import { Overview } from "./pages/Overview";
 import { SubmissionPage } from "./pages/Submission";
 import { System } from "./pages/System";
 
+// 浅色为默认；只有教师在界面上主动切换过，才记住所选主题。
+const THEME_KEY = "grader.appearance";
+
 export function App() {
   const [theme, setTheme] = useState<Theme>(
-    () => (localStorage.getItem("grader.theme") as Theme | null) ?? "dark",
+    () => (localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light"),
   );
   const location = useLocation();
   const [ready, setReady] = useState(() => Boolean(session.token && session.actor));
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("grader.theme", theme);
   }, [theme]);
+
+  const chooseTheme = (next: Theme) => {
+    localStorage.setItem(THEME_KEY, next);
+    setTheme(next);
+  };
 
   useEffect(() => {
     const expire = () => {
@@ -35,7 +42,7 @@ export function App() {
   return (
     <ThemeContext.Provider value={theme}>
       {ready ? (
-        <Shell theme={theme} onTheme={setTheme} onSignOut={() => setReady(false)}>
+        <Shell theme={theme} onTheme={chooseTheme} onSignOut={() => setReady(false)}>
           <Boundary resetKey={location.pathname}>
           <Routes>
             <Route path="/" element={<Overview />} />

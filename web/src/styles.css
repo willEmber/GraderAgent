@@ -5,7 +5,6 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* 设计令牌：页面与图表共用同一套角色变量，深浅主题只在这里切换。 */
-:root,
 [data-theme="dark"] {
   color-scheme: dark;
   --bg: #0a0b0d;
@@ -38,6 +37,7 @@
     radial-gradient(40% 40% at 90% 10%, rgba(25, 179, 107, 0.05), transparent 70%);
 }
 
+:root,
 [data-theme="light"] {
   color-scheme: light;
   --bg: #f5f5f2;
