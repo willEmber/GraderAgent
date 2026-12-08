@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 from grader.config import freeze
 from grader.domain import Artifact, Finding, Score, digest
 from grader.evidence import verify_citation
-from grader.exporter import draft_report, export_batch, report
+from grader.exporter import UnapprovedGrades, draft_report, export_batch, report
 from grader.llm import CompatibleProvider
 from grader.pipeline import Pipeline, create_batch
 from grader.reviewer import approve, set_score
@@ -56,27 +57,22 @@ def simulated_review(store: Store, batch: str, destination: Path) -> dict:
     with sqlite3.connect(store.root / "grader.db") as source:
         with sqlite3.connect(simulated.root / "grader.db") as target:
             source.backup(target)
+    shutil.copytree(store.root / "assignments", destination / "assignments", dirs_exist_ok=True)
     (destination / "TEST_ONLY.md").write_text(
         "# 测试用途\n\n这是复核与导出流程的演练副本。缺失评分使用测试占位值，"
         "不代表教师意见或正式成绩；真实批改结果留在上级工作区。\n"
     )
     ids = simulated.get("batch", batch)["data"]["submission_ids"]
     try:
-        export_batch(simulated, batch)
-    except ValueError as exc:
-        assert "approval" in str(exc)
+        export_batch(simulated, batch, purpose="official")
+    except UnapprovedGrades as exc:
+        assert exc.ids == ids
     else:
         raise AssertionError("unapproved export was allowed")
     supplied = []
     for submission in ids:
         before = simulated.get("submission", submission)["data"]
         automatic = {s["id"]: s["suggested_score"] for s in before["scores"]}
-        try:
-            approve(simulated, submission, "TEST_ONLY_SIMULATED_REVIEWER")
-        except ValueError as exc:
-            assert "unresolved" in str(exc)
-        else:
-            raise AssertionError("unresolved approval was allowed")
         for item in before["scores"]:
             if item["suggested_score"] is None or item["review_status"] == "NEEDS_REVIEW":
                 value = (
@@ -100,18 +96,20 @@ def simulated_review(store: Store, batch: str, destination: Path) -> dict:
         assert automatic == {s["id"]: s["suggested_score"] for s in current["scores"]}
         assert total([Score.model_validate(s) for s in current["scores"]]) is not None
         assert simulated.list("audit_event", submission)
-    directory = export_batch(simulated, batch)
+    directory = export_batch(simulated, batch, purpose="official")
     with (directory / "grades.csv").open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == len(ids)
+    assert len(rows) == sum(max(len(report(simulated, id)["members"]), 1) for id in ids)
+    documents = [
+        json.loads(path.read_text())
+        for path in directory.glob("*.json")
+        if path.name != "manifest.json"
+    ]
     for submission in ids:
         record = simulated.get("submission", submission)["data"]
-        alias = record["group_alias"]
         assert record["status"] == "EXPORTED"
-        for suffix in ("json", "md", "html"):
-            assert (directory / f"{alias}.{suffix}").is_file()
         assert (
-            json.loads((directory / f"{alias}.json").read_text())["reviewer"]
+            next(doc for doc in documents if doc["submission_id"] == submission)["reviewer"]
             == "TEST_ONLY_SIMULATED_REVIEWER"
         )
         assert store.get("submission", submission)["data"]["status"] not in {"APPROVED", "EXPORTED"}

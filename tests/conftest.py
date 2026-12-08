@@ -6,6 +6,7 @@ from grader.config import freeze, frozen, init_config
 from grader.domain import Action, AdapterPlan, BuildTarget, Citation, Extractor, InputStep
 from grader.indexer import index_submission
 from grader.pipeline import create_batch
+from grader.sandbox import BwrapBackend, SandboxError
 from grader.store import Store
 
 
@@ -137,3 +138,13 @@ def synthetic(tmp_path, course, variant="cli"):
         },
     )
     return batch, submission, artifacts, plan
+
+
+@pytest.fixture
+def sandbox_available(tmp_path):
+    try:
+        result = BwrapBackend().probe(tmp_path, tmp_path)
+    except (SandboxError, OSError) as exc:
+        pytest.skip(f"bubblewrap is unavailable: {type(exc).__name__}")
+    if result.infra_error or result.exit_code != 0:
+        pytest.skip("bubblewrap namespace unavailable under current runner permissions")

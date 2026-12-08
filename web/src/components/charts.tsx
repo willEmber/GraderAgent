@@ -134,16 +134,20 @@ export function ScoreRing({
   total,
   resolved,
   unresolved,
+  max = 100,
+  pendingPoints,
   size = 148,
 }: {
   total: number | null;
   resolved: number;
   unresolved: number;
+  max?: number;
+  pendingPoints?: number | null;
   size?: number;
 }) {
   const stroke = 9;
   const radius = (size - stroke) / 2;
-  const fraction = Math.max(0, Math.min(1, (total ?? resolved) / 100));
+  const fraction = Math.max(0, Math.min(1, (total ?? resolved) / max));
   const pending = total === null;
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
@@ -175,13 +179,14 @@ export function ScoreRing({
           <>
             <span className="text-[22px] font-semibold tracking-tight">待定</span>
             <span className="num mt-0.5 text-[11px] text-ink-3">
-              已确定 {Number(resolved.toFixed(2))} 分 · {unresolved} 项待评
+              暂计 {Number(resolved.toFixed(2))}/{max}
+              {pendingPoints ? ` · 待评 ${pendingPoints} 分` : unresolved ? ` · ${unresolved} 项待评` : ""}
             </span>
           </>
         ) : (
           <>
             <CountUp value={total} digits={total % 1 ? 2 : 0} className="text-[34px] font-semibold tracking-tight" />
-            <span className="text-[11px] text-ink-3">总分 / 100</span>
+            <span className="text-[11px] text-ink-3">总分 / {max}</span>
           </>
         )}
       </div>

@@ -22,65 +22,105 @@ from grader.domain import (
 )
 from grader.evidence import align_citation, citation_evidence
 from grader.exporter import draft_report
-from grader.importer import UnsafeArchive, import_submission
+from grader.importer import active_submissions, import_submission
 from grader.indexer import identity_view, index_submission
 from grader.interpreter import interpret, repair_extractors
 from grader.llm import PROMPT_VERSION, CompatibleProvider, LLMError, Provider
 from grader.policy import PolicyError, validate_plan
-from grader.review import review_evidence
+from grader.review import TaskFinding, review_evidence, review_task
 from grader.sandbox import BwrapBackend, SandboxError
-from grader.scoring import score, total
-from grader.store import Store, now
+from grader.scoring import score, score_task, summarize_item, total
+from grader.stdio import run_stdio
+from grader.store import Store, SubmissionBusy, now
+from grader.task_config import PublishedTask
 from grader.testing import Executor
 
 STAGES = ["index", "interpret", "execute", "review", "score"]
 
 
-def create_batch(store: Store, assignment: str, paths: list[Path]) -> str:
-    config = frozen(store, assignment)
-    submissions, errors = [], []
-    for path in paths:
-        try:
-            submission = import_submission(store, assignment, path, config.policy)
-            if submission not in submissions:
-                submissions.append(submission)
-        except (UnsafeArchive, ValueError, OSError) as exc:
-            # Batch errors contain an ordinal, never the real input name.
-            errors.append(
-                {"input_index": len(submissions) + len(errors) + 1, "error": type(exc).__name__}
-            )
-    return store.put(
+def stages_for(config) -> list[str]:
+    if not isinstance(config, PublishedTask):
+        return STAGES
+    stages = ["index"]
+    if config.runner == "legacy_c_project":
+        stages.extend(["interpret", "execute"])
+    elif config.runner == "c_stdio":
+        stages.append("execute")
+    if any(c.source == "finding" for c in config.rubric.criteria()):
+        stages.append("review")
+    return [*stages, "score"]
+
+
+def create_batch(
+    store: Store, assignment: str, paths: list[Path], *, name: str = "", actor: str = "local"
+) -> str:
+    frozen(store, assignment)
+    batch = store.put(
         "batch",
         {
             "assignment_id": assignment,
-            "submission_ids": submissions,
-            "import_errors": errors,
-            "created_by": "local",
+            "name": name,
+            "submission_ids": [],
+            "import_errors": [],
+            "created_by": actor,
         },
         assignment,
     )
+    if paths:
+        outcomes = add_to_batch(store, batch, paths)
+        with store.write():
+            data = store.get("batch", batch)["data"]
+            data["import_errors"] = [
+                {"input_index": index, "error": o["error"]}
+                for index, o in enumerate(outcomes, 1)
+                if o["outcome"] == "rejected"
+            ]
+            store.update("batch", batch, data)
+    return batch
 
 
-def add_to_batch(store: Store, batch: str, paths: list[Path]) -> list[dict]:
+def add_to_batch(
+    store: Store,
+    batch: str,
+    paths: list[Path],
+    *,
+    metadata: list[dict] | None = None,
+) -> list[dict]:
     """Import more archives into a batch; one outcome per input, in input order."""
     data = store.get("batch", batch)["data"]
     config = frozen(store, data["assignment_id"])
-    ids, outcomes = list(data["submission_ids"]), []
-    for path in paths:
+    formats = config.task.submission.document_formats if isinstance(config, PublishedTask) else None
+    outcomes = []
+    for index, path in enumerate(paths):
+        options = metadata[index] if metadata is not None else {}
         try:
-            id = import_submission(store, data["assignment_id"], path, config.policy)
-        except (UnsafeArchive, ValueError, OSError) as exc:
-            outcomes.append({"outcome": "rejected", "error": type(exc).__name__})
+            with store.write():
+                before = store.get("batch", batch)["data"]["submission_ids"]
+                id = import_submission(
+                    store,
+                    data["assignment_id"],
+                    path,
+                    config.policy,
+                    batch=batch,
+                    document_formats=formats,
+                    **options,
+                )
+                flags = store.get("submission", id)["data"]["flags"]
+        except (ValueError, OSError) as exc:
+            outcomes.append(
+                {
+                    "outcome": "rejected",
+                    "error": type(exc).__name__,
+                    "reason": str(exc)
+                    if isinstance(exc, ValueError) and re.search(r"[\u4e00-\u9fff]", str(exc))
+                    else None,
+                }
+            )
             continue
-        if id in ids:
+        if id in before:
             outcomes.append({"outcome": "duplicate", "id": id})
             continue
-        ids.append(id)
-        flags = store.get("submission", id)["data"]["flags"]
         outcomes.append({"outcome": "added", "id": id, "unsafe": "UNSAFE_ARCHIVE" in flags})
-    data = store.get("batch", batch)["data"]
-    data["submission_ids"] += [id for id in ids if id not in data["submission_ids"]]
-    store.update("batch", batch, data)
     return outcomes
 
 
@@ -119,7 +159,10 @@ class Pipeline:
         self.store, self.provider = store, provider
         self.model = provider.model if provider else "offline"
         self.code_hash = digest(
-            {p.name: digest(p.read_bytes()) for p in Path(__file__).parent.glob("*.py")}
+            {
+                str(p.relative_to(Path(__file__).parent)): digest(p.read_bytes())
+                for p in Path(__file__).parent.rglob("*.py")
+            }
         )
 
     def stage(
@@ -182,7 +225,19 @@ class Pipeline:
             raise
 
     def run_submission(self, submission: str, force: bool = False, from_stage: str | None = None):
+        with self.store.lock_submission(submission):
+            return self._run_submission(submission, force, from_stage)
+
+    def _run_submission(self, submission: str, force: bool, from_stage: str | None):
         record = self.store.get("submission", submission)["data"]
+        if (
+            sum(
+                submission in row["data"]["submission_ids"]
+                for row in self.store.list("batch", record["assignment_id"])
+            )
+            > 1
+        ):
+            raise SubmissionBusy("此旧提交由多个批次共享，迁移后可独立批改")
         if record["status"] in {"APPROVED", "EXPORTED"}:
             if force or from_stage:
                 raise ValueError("return an approved submission before rerunning")
@@ -191,14 +246,16 @@ class Pipeline:
             return record
         config = frozen(self.store, record["assignment_id"])
         snapshot = self.store.get("assignment", record["assignment_id"])["data"]["config_hash"]
-        if from_stage and from_stage not in STAGES:
+        stages = stages_for(config)
+        if from_stage and from_stage not in stages:
             raise ValueError("unknown stage")
 
         def should_force(stage: str) -> bool:
-            return force or bool(from_stage and STAGES.index(stage) >= STAGES.index(from_stage))
+            return force or bool(from_stage and stages.index(stage) >= stages.index(from_stage))
 
         def indexing():
-            artifacts, flags = index_submission(self.store, submission)
+            rules = config.task.submission if isinstance(config, PublishedTask) else None
+            artifacts, flags = index_submission(self.store, submission, rules=rules)
             for artifact in artifacts:
                 self.store.put("artifact", artifact.model_dump(mode="json"), submission)
             return {"artifacts": [a.model_dump(mode="json") for a in artifacts], "flags": flags}
@@ -206,13 +263,259 @@ class Pipeline:
         indexed = self.stage(
             submission,
             "index",
-            {"archive": record["archive_hash"], "config": snapshot},
+            {
+                "archive": record["archive_hash"],
+                "config": snapshot,
+                "material_roles": record.get("material_roles", {}),
+                "identity_revision": record.get("identity_revision", 0),
+            },
             indexing,
             should_force("index"),
         )
         artifacts = [Artifact.model_validate(a) for a in indexed["artifacts"]]
         flags = set(indexed["flags"])
         artifact_hash = digest([a.model_dump(mode="json") for a in artifacts])
+        if isinstance(config, PublishedTask):
+            return self.run_custom(
+                submission,
+                record,
+                config,
+                artifacts,
+                flags,
+                snapshot,
+                artifact_hash,
+                should_force,
+            )
+        executed = self.execute_course(
+            submission,
+            record,
+            config,
+            artifacts,
+            snapshot,
+            artifact_hash,
+            should_force,
+        )
+        flags.update(executed.get("interpret_flags", []))
+        flags.update(executed["flags"])
+        tests = [TestResult.model_validate(t) for t in executed["tests"]]
+
+        def reviewing():
+            findings, optional, error = review_evidence(
+                self.provider, artifacts, config.rubric, executed, config.policy.context_chars
+            )
+            return self.record_findings(submission, artifacts, findings, optional, error)
+
+        reviewed = self.stage(
+            submission,
+            "review",
+            {"artifacts": artifact_hash, "executed": executed, "config": snapshot},
+            reviewing,
+            should_force("review"),
+        )
+        flags.update(reviewed["flags"])
+
+        def scoring():
+            scores = score(
+                config.rubric,
+                tests,
+                [Finding.model_validate(f) for f in reviewed["findings"]],
+                reviewed["evidence"],
+            )
+            for item in scores:
+                self.store.put("rubric_score", item.model_dump(mode="json"), submission)
+            return {"scores": [s.model_dump(mode="json") for s in scores]}
+
+        scored = self.stage(
+            submission,
+            "score",
+            {"reviewed": reviewed, "tests": executed["tests"], "config": snapshot},
+            scoring,
+            should_force("score"),
+        )
+        scores = [Score.model_validate(s) for s in scored["scores"]]
+        previous = {s["id"]: s for s in record.get("scores", [])}
+        for item in scores:
+            if item.id in previous and previous[item.id].get("teacher_score") is not None:
+                item.teacher_score = previous[item.id]["teacher_score"]
+                item.review_status = "APPROVED"
+        record.update(
+            status="NEEDS_REVIEW"
+            if flags or any(s.review_status == "NEEDS_REVIEW" for s in scores)
+            else "READY_FOR_REVIEW",
+            flags=sorted(flags),
+            scores=[s.model_dump(mode="json") for s in scores],
+            proposed_total=total(scores),
+            tests=executed["tests"],
+            findings=reviewed["findings"],
+            optional_records=reviewed["optional_records"],
+            calibrated=executed["calibrated"],
+            draft=config.rubric.draft,
+            asset_provenance=config.assignment.asset_provenance,
+            model=self.model,
+            config_hash=snapshot,
+        )
+        self.store.update("submission", submission, record)
+        return record
+
+    def record_findings(self, submission, artifacts, findings, optional, error):
+        refs = {}
+        for finding in findings:
+            self.store.put("finding", finding.model_dump(mode="json"), submission)
+            refs[finding.criterion_id] = []
+            for citation in finding.citations:
+                artifact = next(a for a in artifacts if a.alias == citation.artifact)
+                refs[finding.criterion_id].append(
+                    self.store.put("evidence", citation_evidence(citation, artifact), submission)
+                )
+        return {
+            "findings": [f.model_dump(mode="json") for f in findings],
+            "evidence": refs,
+            "optional_records": optional,
+            "flags": ["LLM_ERROR"] if error and self.provider else [],
+            "retryable": bool(error and self.provider),
+        }
+
+    def run_custom(
+        self,
+        submission,
+        record,
+        config,
+        artifacts,
+        flags,
+        snapshot,
+        artifact_hash,
+        should_force,
+    ):
+        inputs = {"config": snapshot, "artifacts": artifact_hash}
+        executed = {"tests": [], "flags": []}
+        if config.runner == "legacy_c_project":
+            executed = self.execute_course(
+                submission,
+                record,
+                config,
+                artifacts,
+                snapshot,
+                artifact_hash,
+                should_force,
+            )
+            flags.update(executed.get("interpret_flags", []))
+        elif config.runner == "c_stdio":
+
+            def execute():
+                plan = fallback_plan(artifacts)
+                entry = record.get("build_entry")
+                if entry:
+                    plan.targets = [t for t in plan.targets if t.sources[0] == entry]
+                root = self.store.root / "assignments" / record["assignment_id"] / "teacher_assets"
+                result = run_stdio(self.store, submission, config, artifacts, plan, root)
+                for test in result["tests"]:
+                    self.store.put("test_result", test, submission)
+                return result
+
+            toolchain = Path("/usr/bin/gcc")
+            toolchain_stat = toolchain.stat() if toolchain.exists() else None
+            executed = self.stage(
+                submission,
+                "execute",
+                inputs
+                | {
+                    "entry": record.get("build_entry"),
+                    "toolchain_mtime": toolchain_stat.st_mtime_ns if toolchain_stat else None,
+                },
+                execute,
+                should_force("execute"),
+            )
+        flags.update(executed["flags"])
+        reviewed = {"findings": [], "evidence": {}, "flags": []}
+        if "review" in stages_for(config):
+
+            def reviewing():
+                findings, error = review_task(
+                    self.provider,
+                    artifacts,
+                    config.task,
+                    executed,
+                    config.policy.context_chars,
+                )
+                return self.record_findings(submission, artifacts, findings, {}, error)
+
+            reviewed = self.stage(
+                submission,
+                "review",
+                inputs | {"executed": executed},
+                reviewing,
+                should_force("review"),
+            )
+            flags.update(reviewed["flags"])
+
+        def scoring():
+            scores = score_task(
+                config.rubric,
+                [TestResult.model_validate(t) for t in executed["tests"]],
+                [TaskFinding.model_validate(f) for f in reviewed["findings"]],
+                reviewed["evidence"],
+            )
+            return {"scores": [s.model_dump(mode="json") for s in scores]}
+
+        scored = self.stage(
+            submission,
+            "score",
+            inputs | {"reviewed": reviewed, "tests": executed["tests"]},
+            scoring,
+            should_force("score"),
+        )
+        automatic = {s["id"]: Score.model_validate(s) for s in scored["scores"]}
+        previous = {s["id"]: Score.model_validate(s) for s in record.get("scores", [])}
+        scores = []
+        for category in config.rubric.categories:
+            for item in category.items:
+                latest = automatic[item.id]
+                old = previous.get(item.id)
+                old_criteria = {c.id: c for c in old.criteria} if old else {}
+                override = record.get("item_overrides", {}).get(item.id)
+                for criterion in latest.criteria:
+                    prior = old_criteria.get(criterion.id)
+                    if prior and prior.teacher_points is not None:
+                        criterion.teacher_points = prior.teacher_points
+                        criterion.teacher_reason = prior.teacher_reason
+                        criterion.teacher_evidence_refs = prior.teacher_evidence_refs
+                        criterion.needs_recheck = prior.needs_recheck or (
+                            prior.suggested_points != criterion.suggested_points
+                            or prior.evidence_refs != criterion.evidence_refs
+                        )
+                scores.append(summarize_item(item, category.id, latest.criteria, override))
+        from grader.reviewer import open_status
+
+        record.update(
+            flags=sorted(flags),
+            scores=[s.model_dump(mode="json") for s in scores],
+            proposed_total=total(scores, config.rubric.max_points),
+            pending_max_points=round(sum(s.pending_max_points or 0 for s in scores), 2),
+            tests=executed["tests"],
+            findings=reviewed["findings"],
+            optional_records={},
+            calibrated=executed.get("calibrated", []),
+            draft=False,
+            asset_provenance=config.task.asset_provenance,
+            model=self.model,
+            config_hash=snapshot,
+            max_points=config.rubric.max_points,
+            result_revision=record.get("result_revision", 0) + 1,
+        )
+        record["status"] = open_status(record, scores)
+        self.store.update("submission", submission, record)
+        return record
+
+    def execute_course(
+        self,
+        submission,
+        record,
+        config,
+        artifacts,
+        snapshot,
+        artifact_hash,
+        should_force,
+    ):
         teacher_assets = (
             self.store.root / "assignments" / record["assignment_id"] / "teacher_assets"
         )
@@ -307,7 +610,6 @@ class Pipeline:
             should_force("interpret"),
         )
         plan = AdapterPlan.model_validate(interpreted["plan"])
-        flags.update(interpreted["flags"])
 
         def execute():
             local_flags = []
@@ -487,83 +789,7 @@ class Pipeline:
             execute,
             should_force("execute"),
         )
-        flags.update(executed["flags"])
-        tests = [TestResult.model_validate(t) for t in executed["tests"]]
-
-        def reviewing():
-            findings, optional, error = review_evidence(
-                self.provider, artifacts, config.rubric, executed, config.policy.context_chars
-            )
-            refs = {}
-            for finding in findings:
-                self.store.put("finding", finding.model_dump(mode="json"), submission)
-                refs[finding.criterion_id] = []
-                for citation in finding.citations:
-                    artifact = next(a for a in artifacts if a.alias == citation.artifact)
-                    refs[finding.criterion_id].append(
-                        self.store.put(
-                            "evidence", citation_evidence(citation, artifact), submission
-                        )
-                    )
-            return {
-                "findings": [f.model_dump(mode="json") for f in findings],
-                "evidence": refs,
-                "optional_records": optional,
-                "flags": ["LLM_ERROR"] if error and self.provider else [],
-                "retryable": bool(error and self.provider),
-            }
-
-        reviewed = self.stage(
-            submission,
-            "review",
-            {"artifacts": artifact_hash, "executed": executed, "config": snapshot},
-            reviewing,
-            should_force("review"),
-        )
-        flags.update(reviewed["flags"])
-
-        def scoring():
-            scores = score(
-                config.rubric,
-                tests,
-                [Finding.model_validate(f) for f in reviewed["findings"]],
-                reviewed["evidence"],
-            )
-            for item in scores:
-                self.store.put("rubric_score", item.model_dump(mode="json"), submission)
-            return {"scores": [s.model_dump(mode="json") for s in scores]}
-
-        scored = self.stage(
-            submission,
-            "score",
-            {"reviewed": reviewed, "tests": executed["tests"], "config": snapshot},
-            scoring,
-            should_force("score"),
-        )
-        scores = [Score.model_validate(s) for s in scored["scores"]]
-        previous = {s["id"]: s for s in record.get("scores", [])}
-        for item in scores:
-            if item.id in previous and previous[item.id].get("teacher_score") is not None:
-                item.teacher_score = previous[item.id]["teacher_score"]
-                item.review_status = "APPROVED"
-        record.update(
-            status="NEEDS_REVIEW"
-            if flags or any(s.review_status == "NEEDS_REVIEW" for s in scores)
-            else "READY_FOR_REVIEW",
-            flags=sorted(flags),
-            scores=[s.model_dump(mode="json") for s in scores],
-            proposed_total=total(scores),
-            tests=executed["tests"],
-            findings=reviewed["findings"],
-            optional_records=reviewed["optional_records"],
-            calibrated=executed["calibrated"],
-            draft=config.rubric.draft,
-            asset_provenance=config.assignment.asset_provenance,
-            model=self.model,
-            config_hash=snapshot,
-        )
-        self.store.update("submission", submission, record)
-        return record
+        return executed | {"interpret_flags": interpreted["flags"]}
 
     def run_batch(
         self,
@@ -576,7 +802,7 @@ class Pipeline:
         if only and only not in data["submission_ids"]:
             raise ValueError("submission does not belong to this batch")
         result = []
-        for submission in data["submission_ids"]:
+        for submission in [only] if only else active_submissions(data):
             if only and submission != only:
                 continue
             try:
@@ -585,7 +811,10 @@ class Pipeline:
                 )
             except Exception as exc:
                 record = self.store.get("submission", submission)["data"]
-                if record["status"] not in {"APPROVED", "EXPORTED"}:
+                if not isinstance(exc, SubmissionBusy) and record["status"] not in {
+                    "APPROVED",
+                    "EXPORTED",
+                }:
                     record.update(
                         status="NEEDS_REVIEW",
                         flags=sorted(set(record["flags"]) | {"PIPELINE_ERROR"}),
@@ -612,11 +841,19 @@ def run_each(
     from_stage: str | None = None,
     on_start: Callable[[str, str], None] | None = None,
     on_done: Callable[[str, dict], None] | None = None,
+    requested_ids: list[str] | None = None,
 ) -> list[dict]:
     """Serial batch run shared by the CLI and the API; writes a draft report per submission."""
-    ids = store.get("batch", batch)["data"]["submission_ids"]
-    if only and only not in ids:
+    scope = store.get("batch", batch)["data"]
+    if only and only not in scope["submission_ids"]:
         raise ValueError("submission is outside batch")
+    ids = (
+        requested_ids
+        if requested_ids is not None
+        else [only]
+        if only
+        else active_submissions(scope)
+    )
     results = []
     for id in ids:
         if only and id != only:

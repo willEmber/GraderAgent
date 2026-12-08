@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from grader.api import create_app
 from grader.config import init_config
+from grader.domain import Score
 from grader.store import Store
 
 ACCOUNT = ("teacher", "correct horse")
@@ -39,6 +40,36 @@ def test_login_is_required_and_unknown_records_are_404(client):
     assert client.get("/api/v1/overview").json()["counts"]["submissions"] == 0
     assert client.get("/api/v1/submissions/nope").status_code == 404
     assert client.get("/api/v1/nope").status_code == 404
+
+
+def test_default_batch_keeps_login_and_editing_available(course, tmp_path):
+    store, _, _ = course
+    first, submission, _, _ = synthetic(tmp_path, course, "cli")
+    second, _, _, _ = synthetic(tmp_path, course, "menu")
+    data = store.get("submission", submission)["data"]
+    store.update(
+        "submission", submission, data | {"synthetic_showcase": True, "model": "private-model"}
+    )
+    store.put("stage_run", {"stage": "score", "model": "private-model"}, submission)
+
+    with TestClient(create_app(store, ACCOUNT, default_batch=first)) as browser:
+        assert browser.get("/api/v1/overview").status_code == 401
+        assert browser.post("/api/v1/tasks", json={"title": "Unauthorized"}).status_code == 401
+        login = browser.post("/api/v1/login", json={"username": ACCOUNT[0], "password": ACCOUNT[1]})
+        assert login.is_success
+        browser.headers["Authorization"] = f"Bearer {login.json()['token']}"
+        assert browser.get("/api/v1/overview").json()["batch_id"] == first
+        assert browser.get(f"/api/v1/overview?batch_id={second}").json()["batch_id"] == second
+        assert browser.get("/api/v1/overview?all_batches=true").json()["counts"]["submissions"] == 2
+        detail = browser.get(f"/api/v1/submissions/{submission}")
+        assert detail.is_success
+        assert not {"model", "synthetic_showcase", "asset_provenance"} & detail.json().keys()
+        assert "model" not in browser.get(f"/api/v1/submissions/{submission}/stages").json()[0]
+        assert browser.post("/api/v1/tasks", json={"title": "New assignment"}).is_success
+        assert browser.post("/api/v1/logout").is_success
+        assert browser.get("/api/v1/session").status_code == 401
+    assert len(store.list("submission")) == 2
+    assert store.get("submission", submission)["data"]["model"] == "private-model"
 
 
 def test_offline_job_review_gate_and_export(client, course, tmp_path):
@@ -79,7 +110,7 @@ def test_offline_job_review_gate_and_export(client, course, tmp_path):
     url = f"{base}/scores/{item['id']}"
     assert client.post(url, json={"score": 1, "actor": "T1"}).status_code == 422
     assert client.post(url, json={"score": 999, "actor": "T1", "reason": "r"}).status_code == 409
-    # Neither approval nor export is gated on open items; the export states what is unfinished.
+    # An unfinished submission can be exported as a draft.
     files = client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"}).json()
     assert "grades.csv" in {f["name"] for f in files}
     header, line = (
@@ -110,7 +141,9 @@ def test_offline_job_review_gate_and_export(client, course, tmp_path):
     assert row["categories"][0]["items"][0]["teacher_reason"] == "TEST_ONLY"
     assert client.post(f"{base}/approve", json={"actor": "T1"}).json()["status"] == "APPROVED"
     assert client.post(url, json={"score": 1, "actor": "T1", "reason": "r"}).status_code == 409
-    files = client.post(f"/api/v1/batches/{batch}/export", json={"actor": "T1"}).json()
+    files = client.post(
+        f"/api/v1/batches/{batch}/export", json={"actor": "T1", "purpose": "official"}
+    ).json()
     assert "grades.csv" in {f["name"] for f in files}
     grades_csv = client.get(f"/api/v1/batches/{batch}/export/grades.csv").text
     assert "测试甲 2026123456" in grades_csv and "G001" not in grades_csv
@@ -175,6 +208,106 @@ def send(client, *archives):
         data={"actor": "T1"},
         files=[("files", (name, blob, "application/zip")) for name, blob in archives],
     )
+
+
+def test_averages_include_provisional_scores_and_exclude_ungraded(client, course):
+    store, _, config = course
+    empty = client.get("/api/v1/overview").json()
+    assert empty["average_total"] is None and empty["average_count"] == 0
+
+    uploaded = send(
+        client,
+        *((f"group-{n}.zip", packed(f"int main(void) {{ return {n}; }}")) for n in range(4)),
+    ).json()["batch"]
+    batch = uploaded["id"]
+    ids = [s["id"] for s in uploaded["submissions"]]
+    assert uploaded["average_total"] is None and uploaded["average_count"] == 0
+    base_scores = [
+        Score(
+            id=item.id,
+            title=item.title,
+            category=category.id,
+            max_score=item.max_score,
+            suggested_score=0,
+            reason="synthetic score",
+            evidence_refs=[],
+            review_status="READY_FOR_REVIEW",
+        ).model_dump(mode="json")
+        for category in config.rubric.categories
+        for item in category.items
+    ]
+    for n, id in enumerate(ids[:3]):
+        record = store.get("submission", id)["data"]
+        scores = [dict(s) for s in base_scores]
+        if n == 0:
+            for s in scores:
+                s.update(suggested_score=s["max_score"] * 0.8)
+            record.update(status="READY_FOR_REVIEW", proposed_total=80)
+        else:
+            scores[2].update(suggested_score=None, review_status="NEEDS_REVIEW")
+            if n == 1:
+                # Respect teacher overrides (including zero), suggestions, and partial points.
+                scores[0].update(suggested_score=8, teacher_score=0)
+                scores[1].update(suggested_score=5, teacher_score=6)
+                scores[2].update(resolved_points=2.5)
+            record.update(status="NEEDS_REVIEW", proposed_total=None)
+        store.update("submission", id, record | {"scores": scores})
+
+    before = store.list("submission")
+    overview = client.get("/api/v1/overview").json()
+    batch_view = client.get(f"/api/v1/batches/{batch}").json()
+    homework = client.get("/api/v1/homework").json()["batch"]
+    for summary in (overview, batch_view, homework):
+        assert summary["average_total"] == 29.5  # (80 + 8.5 + 0) / 3
+        assert summary["average_count"] == 3
+        assert summary["provisional_count"] == 2
+        assert summary["resolved_count"] == 1
+    assert sorted(overview["totals"]) == [0, 8.5, 80]
+    grades = client.get(f"/api/v1/batches/{batch}/grades").json()
+    assert grades["stats"]["average"] == overview["average_total"]
+    assert grades["stats"]["ranked"] == overview["average_count"]
+    assert store.list("submission") == before
+
+
+@pytest.mark.parametrize(
+    "names,edited,label,visible_names",
+    [
+        ([], False, "原始上传文件", []),
+        (["组别", "待填写", "【填写】", " "], False, "原始上传文件", []),
+        (["测试甲", "组别"], False, "测试甲", ["测试甲"]),
+        (["=测试乙"], True, "=测试乙", ["=测试乙"]),
+    ],
+)
+def test_member_labels_fall_back_to_filename_without_changing_records(
+    client, course, names, edited, label, visible_names
+):
+    store, _, _ = course
+    batch = send(client, ("原始上传文件.ZIP", packed("int main(void) {}"))).json()["batch"]
+    submission = batch["submissions"][0]["id"]
+    identity = store.list("identity_map", submission)[0]
+    store.update(
+        "identity_map",
+        identity["id"],
+        identity["data"]
+        | {
+            "members": [
+                {"name": name, "student_id": "", "role": "", "key": f"member-{n}"}
+                for n, name in enumerate(names)
+            ],
+            "members_edited": edited,
+        },
+    )
+    before = store.get("identity_map", identity["id"])
+    views = [
+        client.get("/api/v1/homework").json()["batch"]["submissions"][0],
+        client.get(f"/api/v1/batches/{batch['id']}").json()["submissions"][0],
+        client.get(f"/api/v1/batches/{batch['id']}/grades").json()["rows"][0],
+        client.get(f"/api/v1/submissions/{submission}").json(),
+    ]
+    for view in views:
+        assert view["label"] == label
+        assert [m["name"] for m in view["members"]] == visible_names
+    assert store.get("identity_map", identity["id"]) == before
 
 
 def test_upload_appends_to_one_list_and_rejects_other_files(client, course):
@@ -242,14 +375,14 @@ def test_delete_erases_a_submission_and_reupload_starts_over(client, course):
     assert len(set(aliases)) == 2
 
 
-def test_only_the_latest_batch_survives_a_restart(course, tmp_path):
+def test_every_batch_survives_a_restart(course, tmp_path):
     store, _, _ = course
-    _, old, _, _ = synthetic(tmp_path, course, "cli")
+    older, old, _, _ = synthetic(tmp_path, course, "cli")
     batch, kept, _, _ = synthetic(tmp_path, course, "menu")
     create_app(store, ACCOUNT, tmp_path / "configs")
-    assert [row["id"] for row in store.list("batch")] == [batch]
-    assert [row["id"] for row in store.list("submission")] == [kept]
-    assert not (store.root / "extracted" / old).exists()
+    assert [row["id"] for row in store.list("batch")] == [older, batch]
+    assert [row["id"] for row in store.list("submission")] == [old, kept]
+    assert (store.root / "extracted" / old).exists()
 
 
 def test_empty_workspace_enables_the_configuration_on_start(tmp_path):

@@ -176,6 +176,21 @@ class TestResult(Model):
     tier: str = "core"
 
 
+class CriterionScore(Model):
+    id: str
+    max_points: float
+    resolved_points: float = 0
+    pending_max_points: float
+    suggested_points: float | None = None
+    teacher_points: float | None = None
+    teacher_reason: str | None = None
+    teacher_evidence_refs: list[str] = Field(default_factory=list)
+    needs_recheck: bool = False
+    reason: str
+    evidence_refs: list[str] = Field(default_factory=list)
+    cases: dict[str, float | None] = Field(default_factory=dict)
+
+
 class Score(Model):
     id: str
     title: str
@@ -187,6 +202,8 @@ class Score(Model):
     reason: str
     evidence_refs: list[str]
     review_status: Literal["NEEDS_REVIEW", "READY_FOR_REVIEW", "APPROVED"]
+    criteria: list[CriterionScore] = Field(default_factory=list)
+    pending_max_points: float | None = None
 
 
 Points = Annotated[float, Field(gt=0, le=100)]

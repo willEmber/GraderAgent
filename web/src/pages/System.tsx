@@ -2,16 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, CircleDashed, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { AuditList } from "../components/AuditList";
-import { Button, Card, ErrorNote, Page, PageHeader, Skeleton, Stagger, Tag } from "../components/ui";
+import { Button, Card, ErrorNote, Page, PageHeader, Skeleton, Stagger } from "../components/ui";
 import { type AuditEvent, type Doctor, get } from "../lib/api";
-import { MODEL_DISPLAY_NAME } from "../lib/format";
 
 const checks: { key: string; label: string; note: string }[] = [
   { key: "gcc", label: "C 语言编译器", note: "用来把学生的源码重新编译成程序" },
   { key: "bwrap", label: "隔离运行组件", note: "让学生程序在独立环境中运行" },
   { key: "sandbox_isolation", label: "隔离环境", note: "学生程序运行时不能联网，也接触不到本机的其他文件" },
-  { key: "llm_configured", label: "AI 模型", note: "用于分析程序的操作方式和评阅报告" },
-  { key: "llm_connected", label: "AI 模型连接", note: "点击“测试 AI 连接”后显示结果，测试时不会发送学生作业" },
+  { key: "llm_configured", label: "AI 配置", note: "用于分析程序的操作方式和评阅报告" },
+  { key: "llm_connected", label: "AI 连接", note: "点击“测试 AI 连接”后显示结果，测试时不会发送学生作业" },
 ];
 
 export function System() {
@@ -67,12 +66,6 @@ export function System() {
                         <div className="mt-0.5 text-xs text-ink-3">{check.note}</div>
                         {check.key === "llm_connected" && value === false && (
                           <div className="mt-1 text-[11px] text-ink-2">连接失败，请检查网络或联系管理员。</div>
-                        )}
-                        {check.key === "llm_configured" && value && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                            <span className="text-[11px] text-ink-3">当前模型</span>
-                            <Tag>{MODEL_DISPLAY_NAME}</Tag>
-                          </div>
                         )}
                       </div>
                     </li>

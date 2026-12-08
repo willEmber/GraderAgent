@@ -13,17 +13,6 @@ from grader.indexer import index_submission
 from grader.llm import LLMError, ReplayProvider
 from grader.pipeline import Pipeline, create_batch
 from grader.reviewer import adjust_personal, approve, return_submission, set_members, set_score
-from grader.sandbox import BwrapBackend, SandboxError
-
-
-@pytest.fixture
-def sandbox_available(tmp_path):
-    try:
-        result = BwrapBackend().probe(tmp_path, tmp_path)
-    except (SandboxError, OSError) as exc:
-        pytest.skip(f"bubblewrap is unavailable: {type(exc).__name__}")
-    if result.infra_error or result.exit_code != 0:
-        pytest.skip("bubblewrap namespace unavailable under current runner permissions")
 
 
 def replay(artifacts, plan):
@@ -254,7 +243,7 @@ def test_review_audit_export_and_automatic_score_preserved(course, tmp_path):
     # Nothing is left for the teacher to score, so the submission only awaits confirmation.
     assert store.get("submission", submission)["data"]["status"] == "READY_FOR_REVIEW"
     approve(store, submission, "Teacher")
-    path = export_batch(store, batch)
+    path = export_batch(store, batch, purpose="official")
     assert (path / "grades.csv").read_bytes().startswith(b"\xef\xbb\xbf")
     assert json.loads((path / "测试甲.json").read_text())["scores"][0]["teacher_score"] == 80
     assert store.get("submission", submission)["data"]["status"] == "EXPORTED"

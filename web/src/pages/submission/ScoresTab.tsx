@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Meter } from "../../components/charts";
 import { Button, ease, ErrorNote, Field, Input, Pill, Segmented, Tag, Textarea, Tip, useToast } from "../../components/ui";
-import { type Criterion, post, type Score, type SubmissionDetail } from "../../lib/api";
+import { type Criterion, type CriterionScore, post, put, type Score, type SubmissionDetail } from "../../lib/api";
 import { fmtScore, levelInfo, testStatus } from "../../lib/format";
 import { awaitsTeacher, CitationChip, EvidenceChip, useWorkbenchNav } from "./shared";
 
@@ -277,7 +277,10 @@ function ScoreItem({
                         );
                       })}
                     {criterion.source === "finding" && finding && (
-                      <Pill tone={levelInfo[finding.level].tone}>{levelInfo[finding.level].label}</Pill>
+                      <Pill tone={levelInfo[finding.level]?.tone ?? "accent"}>
+                        {criterion.levels?.find((level) => level.id === finding.level)?.description
+                          ?? levelInfo[finding.level]?.label ?? "已按量表评阅"}
+                      </Pill>
                     )}
                     {criterion.source === "finding" && finding && !finding.verified && finding.level !== "insufficient_evidence" && (
                       <Tag>引用的原文未核对上</Tag>
@@ -294,7 +297,12 @@ function ScoreItem({
                     </div>
                   )}
                   {criterion.source === "teacher_only" && (
-                    <p className="ml-11 mt-1 text-xs text-ink-3">系统不评这一部分，请根据答辩和现场表现填写。</p>
+                    <p className="ml-11 mt-1 text-xs text-ink-3">{criterion.description || "由教师评分"}</p>
+                  )}
+                  {score.criteria?.find((c) => c.id === criterion.id)?.teacher_reason && (
+                    <p className="ml-11 mt-1 text-xs text-ink-2">
+                      教师分 {score.criteria.find((c) => c.id === criterion.id)?.teacher_points} · {score.criteria.find((c) => c.id === criterion.id)?.teacher_reason}
+                    </p>
                   )}
                 </li>
               );
@@ -347,11 +355,49 @@ function ScoreItem({
             onAnimationComplete={() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" })}
             className="overflow-hidden"
           >
-            <ScoreForm submission={data.submission_id} score={score} teacherOnly={teacherOnly} onClose={() => onEdit(false)} onSaved={onSaved} />
+            {score.criteria?.length
+              ? <div className="space-y-3 border-t border-line bg-surface-2/60 px-5 py-4">
+                  {score.criteria.map((c) => <CriterionForm key={c.id} criterion={c}
+                    title={criteria.find((rule) => rule.id === c.id)?.title ?? c.id} data={data} onSaved={onSaved} />)}
+                </div>
+              : <ScoreForm submission={data.submission_id} score={score} teacherOnly={teacherOnly} onClose={() => onEdit(false)} onSaved={onSaved} />}
           </motion.div>
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+function CriterionForm({ criterion, data, title, onSaved }: {
+  criterion: CriterionScore; data: SubmissionDetail; title: string; onSaved: (value: SubmissionDetail) => void;
+}) {
+  const query = useQueryClient();
+  const [value, setValue] = useState(String(criterion.teacher_points ?? criterion.suggested_points ?? ""));
+  const [reason, setReason] = useState(criterion.teacher_reason ?? "");
+  const save = useMutation({
+    mutationFn: () => put<SubmissionDetail>(`/submissions/${data.submission_id}/criteria/${criterion.id}/score`, {
+      points: Number(value), reason, expected_result_revision: data.result_revision,
+    }),
+    onSuccess: (updated) => {
+      query.setQueryData(["submission", data.submission_id], updated);
+      for (const key of ["submission-audit", "batch", "grades", "overview"]) query.invalidateQueries({ queryKey: [key] });
+      onSaved(updated);
+    },
+  });
+  return (
+    <form className="space-y-2 rounded-lg border border-line bg-surface-1 p-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <p className="text-sm font-medium">{title} <span className="text-xs font-normal text-ink-3">满分 {criterion.max_points}</span></p>
+      <p className="text-xs text-ink-2">{criterion.reason}
+        {criterion.teacher_points === null && criterion.pending_max_points > 0 && ` · 待评 ${criterion.pending_max_points} 分`}
+      </p>
+      {criterion.needs_recheck && <p className="text-xs text-warn">相关证据已变化，请核对教师分。</p>}
+      <div className="grid grid-cols-[100px_1fr_auto] items-end gap-2">
+        <Field label="得分"><Input required type="number" min="0" step=".01" max={criterion.max_points} value={value} onChange={(e) => setValue(e.target.value)} /></Field>
+        <Field label="评分理由"><Input required maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <Button type="submit" variant="primary" loading={save.isPending} disabled={!value || !reason.trim()}>保存</Button>
+      </div>
+      {save.error && <ErrorNote error={save.error} />}
+    </form>
   );
 }
 

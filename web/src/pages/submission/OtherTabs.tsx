@@ -1,14 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { FileText, Info } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AuditList } from "../../components/AuditList";
 import { CodeView } from "../../components/CodeView";
-import { Empty, ErrorNote, Notice, Pill, Segmented, Skeleton, Tag } from "../../components/ui";
+import { Button, Empty, ErrorNote, Notice, Pill, Segmented, Skeleton, Tag } from "../../components/ui";
 import {
-  type AdapterPlan, type ArtifactBody, type ArtifactMeta, type AuditEvent, type Evidence, get, type PlanAction, type StageRun, type SubmissionDetail,
+  type AdapterPlan, type ArtifactBody, type ArtifactMeta, type AuditEvent, type Evidence, get, put, type PlanAction, type StageRun, type SubmissionDetail,
 } from "../../lib/api";
-import { flagOf, fmtTime, modelLabel, roleLabel, stageLabel, strengthInfo } from "../../lib/format";
+import { flagOf, fmtTime, roleLabel, stageLabel, strengthInfo } from "../../lib/format";
 
 const capabilityLabel: Record<string, string> = {
   load_dataset: "读取数据文件",
@@ -120,6 +120,7 @@ export function EvidenceTab({ data }: { data: SubmissionDetail }) {
 
 export function MaterialsTab({ data }: { data: SubmissionDetail }) {
   const nav = useWorkbenchNav();
+  const client = useQueryClient();
   const id = data.submission_id;
   const list = useQuery({
     queryKey: ["artifacts", id],
@@ -133,6 +134,19 @@ export function MaterialsTab({ data }: { data: SubmissionDetail }) {
     staleTime: 60_000,
   });
   const meta = list.data?.find((a) => a.alias === selected);
+  const suffix = selected?.split(".").at(-1) ?? "";
+  const allowed = data.materials.filter((m) => m.formats.includes(suffix));
+  const editable = !data.busy && !["APPROVED", "EXPORTED"].includes(data.status);
+  const save = useMutation({
+    mutationFn: (role?: string) => role
+      ? put<SubmissionDetail>(`/submissions/${id}/artifacts/${selected}/role`, { role })
+      : put<SubmissionDetail>(`/submissions/${id}/build-entry`, { alias: selected }),
+    onSuccess: (updated) => {
+      client.setQueryData(["submission", id], updated);
+      client.invalidateQueries({ queryKey: ["artifacts", id] });
+      client.invalidateQueries({ queryKey: ["batch"] });
+    },
+  });
   const highlight = useMemo(() => {
     const match = /^(\d+)-(\d+)$/.exec(nav.lines ?? "");
     return match ? ([Number(match[1]), Number(match[2])] as [number, number]) : null;
@@ -189,9 +203,17 @@ export function MaterialsTab({ data }: { data: SubmissionDetail }) {
             <h2 className="font-mono text-[13px] font-semibold">{meta.alias}</h2>
             <span className="truncate text-xs text-ink-3" title={meta.path}>{meta.path}</span>
             <Tag>{roleLabel[meta.role] ?? meta.role}</Tag>
-
+            {editable && allowed.length > 1 && <select aria-label="指定材料角色" value="" disabled={save.isPending}
+              className="rounded-md border border-line bg-surface-2 px-2 py-1 text-xs" onChange={(e) => save.mutate(e.target.value)}>
+              <option value="">指定材料角色</option>
+              {allowed.map((m) => <option key={m.role} value={m.role}>{m.title}</option>)}
+            </select>}
+            {editable && data.runner === "c_stdio" && suffix === "c" && /\bmain\s*\(/.test(body.data?.text ?? "") &&
+              (data.build_entry === selected ? <Tag>已选程序入口</Tag>
+                : <Button size="sm" variant="secondary" disabled={save.isPending} onClick={() => save.mutate(undefined)}>设为程序入口</Button>)}
           </header>
         )}
+        {save.error && <ErrorNote error={save.error} />}
         {citations.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] text-ink-3">评分时引用的位置</span>
@@ -343,7 +365,7 @@ export function HistoryTab({ data }: { data: SubmissionDetail }) {
                   {run.outcome === "complete" ? "完成" : run.outcome === "retryable" ? "可重试" : "出错"}
                 </Pill>
                 <span className="min-w-0 truncate text-ink-3">
-                  第 {run.attempt} 次{modelLabel(run.model) ? ` · ${modelLabel(run.model)}` : ""}
+                  第 {run.attempt} 次
                   {run.flags.length ? ` · ${run.flags.map((f) => flagOf(f).label).join("、")}` : ""}
                 </span>
                 <span className="num text-right text-ink-3" title={fmtTime(run.started)}>

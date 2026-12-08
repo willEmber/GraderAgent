@@ -1,6 +1,6 @@
 # GraderAgent 后端
 
-按 `设计方案.md` 实现的 C 语言综合实践辅助批改后端。Python 3.11+，使用 uv；当前交付 CLI、服务核心，以及本机使用的 Web 管理端（`grader serve` + `web/`）。
+支持教师自建文档作业、标准输入输出 C 题和 C 语言综合实践的辅助批改系统。Python 3.11+，使用 uv；当前交付 CLI、服务核心，以及本机使用的 Web 管理端（`grader serve` + `web/`）。
 
 已接通配置校验与冻结、目录/ZIP 安全导入、原件归档、源码与 DOCX/PDF/CSV 抽取、代号匿名化、OpenAI 兼容 LLM、结构化适配与策略校验、bubblewrap 编译和 PTY、能力校准、CORE-01–08、引文回查、确定性评分、教师复核、审计、报告与导出。SQLite 保存阶段和执行记录，同一冻结输入可复用；`--force` 或 `--from-stage` 创建新的执行记录。
 
@@ -33,12 +33,32 @@ uv run grader review show <submission_id>
 uv run grader review set <submission_id> TEAM_DEFENSE 4 --actor 教师代号 --reason '依据答辩与分工材料复核'
 # 其他未决项也需教师填写，然后批准所有待导出提交：
 uv run grader review approve <submission_id> --actor 教师代号
-uv run grader export <batch_id> --format all
+uv run grader export <batch_id> --format all --purpose official
 ```
 
-`--workspace PATH` 是顶层选项，如 `uv run grader --workspace /tmp/demo assignment init`。导入幂等，同一原包与 assignment 复用 submission。`batch create` 即使某个包非法也继续处理其他输入。
+`--workspace PATH` 是顶层选项。每个批次绑定一个冻结版本，重复上传按批次处理。同一包传到另一个班会得到独立提交。CLI 的 `batch create` 可以逐份接收目录、ZIP，以及该作业允许的单文档。
 
-可用 `batch run --offline` 验证导入、索引和启发式构建，接口与文档判断留待复核；`--replay FILE.json` 显式使用录制的 `interpret`、`review`、`oracle` 响应。CLI 默认使用真实服务。草稿报告自动生成在 `workspace/exports/drafts/`，导出不以批准为前提（2026-10-13 用户决定，偏离说明书“导出前须经教师批准”）：`grades.csv` 的 `confirmed`、`unscored_items` 两列注明每行是否已确认、还有几项未评，未评项只计入已确定的部分。退回用 `review return ... --actor ... --reason ...`；批准后不能直接重评或改分。`review personal` 单独记录个人调整，不覆盖小组原分。
+`batch run --offline` 保留材料索引和确定性测试。配置材料评阅的准则等待人工补分。使用 `--replay FILE.json` 可在隔离工作区回放录制响应。导出默认为草稿，带确认状态和未评项。使用 `--purpose official` 时，所选提交均须经教师确认。已确认但仍待评的提交保留暂计分，正式分字段为空。已确认的提交可以通过 `review return` 退回后重评。个人调整保留组分记录。
+
+## 自建作业
+
+Web 中打开「作业库」，创建作业并编辑任务书、交付物和评分准则。可添加测试用例、上传教师资产、导入任务书正文、用样例试评。发布后在作业页创建收件批次，再进入批次上传和批改。发布的新版本可用于下一批收件，也可沿用旧批次的有效提交重评。原版本及原成绩可独立查询。
+
+CLI 使用同一套作业包格式。下面以文档题为例，`task create` 返回的 `task_id` 和 `task publish` 返回的 `id` 分别用于发布和建批次。
+
+```bash
+demo_dir=$(mktemp -d /tmp/grader-demo.XXXXXX)
+uv run grader task init --template materials "$demo_dir/report-task"
+# 编辑 report-task/task.yaml 的 instructions、材料与量表
+uv run grader task validate "$demo_dir/report-task"
+uv run grader task preview "$demo_dir/report-task" --sample /path/to/合成样例.md --offline
+uv run grader --workspace "$demo_dir/state" task create --title 实验报告
+uv run grader --workspace "$demo_dir/state" task publish "$demo_dir/report-task" --task <task_id>
+uv run grader --workspace "$demo_dir/state" batch create --assignment <version_id> /path/to/学生报告.docx
+uv run grader --workspace "$demo_dir/state" batch run <batch_id>
+```
+
+自定义档位分值、编程用例和待评分规则见[自建作业与评分标准实施方案](./自建作业与评分标准实施方案.md)。CLI 中 `grader review criterion` 按准则补分，使用提交详情的 `result_revision`。原四文件配置仍可使用 `grader assignment validate/freeze`。
 
 ## Web 管理端
 
@@ -50,11 +70,19 @@ uv run grader --workspace PATH serve --port 8765
 
 `serve` 只接受本机地址，用账号密码登录：在 `.env` 中设置 `ADMIN` 与 `PASSWORD`，缺失时拒绝启动。登录成功后换取 12 小时有效的会话令牌（只存在服务进程内存和浏览器 sessionStorage），其余 `/api/v1` 请求须带 `Authorization: Bearer`；5 分钟内连续 5 次密码错误后暂停登录。登录账号同时是写入审计的操作者。`--config` 指定校验与冻结所用的配置目录（默认 `configs/course`），`--web` 指定前端构建产物目录（默认 `web/dist`，不存在时只提供 API）。
 
-页面：总览（状态、异常标记、提交 × CORE 用例矩阵、五大类得分率、近期审计）、作业管理（上传 ZIP、删除作业、整体或单份批改与五阶段实时进度、成绩表与排名、导出与下载）、复核工作台（逐项评分与改分、测试轨迹回放、证据、匿名化材料与引文定位、适配计划、阶段记录与审计）、作业配置（Rubric 结构、测试套件、策略限额、校验与冻结）、系统（环境自检、审计日志）。
+作业库按已发布版本和批次管理教师自己的题目。批次页支持上传、重评、成绩表、排名和导出；准则、分母、班级实际人数和批改阶段来自当前版本。总览切到单个批次可查看该班均分和用例矩阵。提交详情可以打开引文、修改材料角色或选择 C 程序入口，然后重新批改。程序题、文档题和纯人工量表会显示适用的步骤。
 
-成绩表与排名在批次详情页切换查看（`?view=grades`）：按总分排名，列出五个部分的得分，展开一行可看每个评分项的得分与评价（测试结果、材料评阅结论、教师评语）。含未评项的作业按已评出的分数参与排名并标“暂计”；尚未批改的显示“待定”。
+同一人多次提交时，在上传时填入一致的学号或组号，再在提交列表选择用于出分的修订。原始身份信息仅供教师查看。发给模型的材料使用匿名编号。随时可导出草稿，正式导出要求教师确认所选成绩。服务重启保留所有批次；重启后正在运行的任务可重新发起，已完成的阶段可复用。
 
-API 是现有服务的薄封装，门槛与 CLI 一致：未决总分为 `null`（界面显示“未决”），自动建议分不被教师分覆盖，未决子项与未批准只作提醒，不阻止批准和导出（导出表注明是否确认与未评项数），已批准须先退回才能改分或重评。成绩表对含未评项的作业按已评分数排名并标“暂计”。界面不显示程序报错原文，统一换成平实提示，渲染出错时就地兜底而不白屏。每份作业以成员姓名标识：索引阶段从提交的报告里提取成员表（姓名、学号、分工、班级、小组编号），成绩表、复核页和导出的 `grades.csv` 都显示它，提取不到时显示上传的文件名；名单是学生自填内容，未与教师名册核对，教师可在复核页逐份更正（更正后重新批改也不会被覆盖）；`grades.csv` 按名单每个学生一行。材料正文与路径仍经匿名代号替换后展示，不暴露原始路径；不提供原包与二进制下载。界面不出现“批次”：全部作业在同一份列表里，后端以工作区中最新的一个批次作为内部容器，上传即追加到其中（没有批次时用最新冻结的作业配置新建），重复的压缩包跳过。工作区里还没有冻结过的作业配置时（例如新部署的空工作区），`grader serve` 启动时自动冻结 `--config` 指向的配置，失败只告警、不阻止启动。**`grader serve` 启动时会清除更早的批次及其提交**，用 CLI 建过多个批次的工作区不要直接拿来启动管理端。删除作业是彻底删除：数据库记录（含阶段记录、评分、改分与该提交的审计）、解压目录、运行日志、草稿报告、不再被引用的原包与抽取文本一并清除，该批次已导出的文件作废，只留一条 `submission.delete` 审计；批改中的作业不能删。LLM 调用记录按请求摘要存放，不随提交删除（内容已匿名化）。上传只接受 ZIP，大小受 `policy.max_archive_mb` 限制，导入后临时文件即删除。运行任务在后台单线程串行执行，任务状态只在进程内存中，服务重启后已完成的阶段靠缓存复用。
+已有工作区可按下列顺序迁移。先停写并一致备份 SQLite 与整个工作区，在备份的副本上演练并检查历史成绩、证据和导出，然后再切换正式工作区。
+
+```bash
+uv run grader --workspace /path/to/workspace-copy migrate tasks --dry-run
+uv run grader --workspace /path/to/workspace-copy migrate tasks --apply
+uv run grader --workspace /path/to/workspace-copy migrate tasks --verify
+```
+
+多批次共享的旧提交在迁移后各自拥有独立记录，保留源提交关系和原冻结版本。旧 CLI 或客户端只在目标唯一时可继续使用旧 Web 上传入口。工作区为空时，服务仍会尝试启用 `--config` 指向的原课程配置。
 
 前端开发：`uv run grader --workspace workspace/web-demo serve --port 8765` 后在 `web/` 下 `npm run dev`（`/api` 代理到 8765，可用 `GRADER_API` 改）。`uv run python scripts/seed_web_demo.py` 重建演示工作区：两份真实样例回放录制的适配计划且文档项保持未决，合成变体使用明确标注的夹具审查结论，全程不调用 LLM，其中的分数都不是真实成绩。前端不加载任何外部资源，字体随包分发。
 
@@ -68,6 +96,10 @@ API 是现有服务的薄封装，门槛与 CLI 一致：未决总分为 `null`�
 - 只有完成合法输入正向校准的能力才能判断学生 PASS/FAIL。适配失败为 REVIEW；构建失败后仍审查文档；任一子项未决则总分为 `null`。
 - 缺少独立训练不会扣基础分；选做只单独记录。答辩和个人表现由教师填写。LLM 轨迹形成的 FAIL 强制人工复核。
 - 扣分需要证据；LLM 引文须匹配指定材料和行号。“未实现”还需相关材料覆盖证明。学生日志的强度最多为 `asserted`。
+
+Web 在同一收件批次内统计已生成评分的有效提交，包括仍待评阅的提交。
+总分未确定时使用已评部分的暂计总分，并显示实际统计份数及暂计份数；尚无评分结果的作业不计入。
+教师覆分优先于自动建议分，未评项目保留待评阅状态，暂计平均分不代表最终成绩。
 
 ## 可重复的真实样例验证
 
@@ -97,4 +129,4 @@ uv run python scripts/validate_full_grading.py --from-stage review
 
 Makefile、脚本和预编译 PE/ELF 不执行；编译始终只用白名单结构化 GCC 参数。沙箱不挂载仓库、宿主 home 或 `.env`，清空环境，无网络，启用 seccomp、CPU/内存/文件/输出限额和进程组墙钟终止。运行阶段禁止创建子进程和线程；编译阶段允许 GCC 子进程。Windows 兼容只尝试空头文件，实际平台 API 无法解决时转 `PLATFORM_DEPENDENCY`，不自动扣学生分。
 
-当前实现串行推进批次。Docker 后端、PTY 重复输出模式检测、复杂构建的多轮分组策略、学生辅助 bug 程序独立复跑、教师名册导入与核对、任务书冻结入口均为后续工作；Web 管理端尚无多用户账号与权限、目录导入（仅 ZIP 上传）和任务持久化；未声称完成设计方案的全部里程碑。实际部署还需补齐 cgroup 配额与保留期限配置。
+当前实现串行推进批次。Docker 后端、PTY 重复输出模式检测、复杂构建的多轮分组策略、学生辅助 bug 程序独立复跑、教师名册导入与核对均为后续工作；Web 管理端尚无多教师权限、扫描件 OCR 和自动恢复后台队列；未声称完成设计方案的全部里程碑。实际部署还需补齐 cgroup 配额与保留期限配置。

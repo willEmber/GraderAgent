@@ -5,17 +5,17 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CountUp, Meter, StageTrack, Stat } from "../components/charts";
 import {
-  Button, Card, Dialog, ease, Empty, ErrorNote, Notice, Page, PageHeader, Pill, Segmented, Skeleton, Stagger, Tip, useToast,
+  Button, Card, Dialog, ease, Empty, ErrorNote, Input, Notice, Page, PageHeader, Pill, Segmented, Skeleton, Stagger, Tip, useToast,
 } from "../components/ui";
 import {
-  type BatchDetail, download, type ExportFile, get, type Homework, type Job, post, type SubmissionRow,
+  type BatchDetail, type BatchSummary, download, type ExportFile, get, type Homework, type Job, post, put, type SubmissionRow,
   type SubmissionStatus, type TestStatus, upload,
 } from "../lib/api";
 import {
-  flagOf, fmtBytes, fmtScore, stageLabel, submissionStatus, testStatus, toneVar,
+  averageHint, flagOf, fmtBytes, fmtScore, stageLabel, submissionStatus, testStatus, toneVar,
 } from "../lib/format";
 
 import { GradeTable } from "./GradeTable";
@@ -23,11 +23,33 @@ import { GradeTable } from "./GradeTable";
 type Filter = "ALL" | "PENDING" | "DONE" | "FLAGGED" | SubmissionStatus;
 const FILTERS: string[] = ["PENDING", "DONE", "FLAGGED", ...Object.keys(submissionStatus)];
 
-const HOMEWORK = ["batch", "current"];
+const batchKey = (id: string) => ["batch", id];
 const LOCKED = ["APPROVED", "EXPORTED"];
 const ROW = "grid grid-cols-[18px_148px_108px_1fr_168px_132px_56px] items-center gap-3";
 
 export function HomeworkPage() {
+  const { id } = useParams();
+  if (id) return <BatchPage key={id} id={id} />;
+  return <BatchDirectory />;
+}
+
+function BatchDirectory() {
+  const batches = useQuery({ queryKey: ["batches"], queryFn: () => get<BatchSummary[]>("/batches") });
+  return <Page>
+    <PageHeader eyebrow="作业管理" title="收件批次" actions={<Link to="/tasks"><Button variant="primary">前往作业库</Button></Link>} />
+    {batches.error ? <ErrorNote error={batches.error} /> : batches.isPending ? <Skeleton className="h-80" /> :
+      <Card><div className="space-y-2 p-5">
+        {!batches.data?.length && <Empty title="还没有收件批次">在作业库选定发布版本并创建批次。</Empty>}
+        {batches.data?.map((batch) =>
+          <Link key={batch.id} to={`/batches/${batch.id}`} className="flex items-center justify-between rounded-lg border border-line p-3 text-sm hover:border-accent">
+            <div><div className="font-medium">{batch.version.title} · {batch.name}</div><span className="text-xs text-ink-3">{batch.version.version} · 满分 {batch.version.max_points}</span></div>
+            <span className="flex items-center gap-2 text-xs text-ink-3">{batch.submission_count} 份<ChevronRight size={14} /></span>
+          </Link>)}
+      </div></Card>}
+  </Page>;
+}
+
+function BatchPage({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [jobId, setJobId] = useState<string | null>(null);
@@ -44,8 +66,18 @@ export function HomeworkPage() {
   const setFilter = (next: Filter) =>
     setParams({ view: "list", ...(next === "ALL" ? {} : { filter: next }) }, { replace: true });
 
-  const home = useQuery({ queryKey: HOMEWORK, queryFn: () => get<Homework>("/homework") });
-  const batch = home.data?.batch ?? null;
+  const home = useQuery({ queryKey: batchKey(id), queryFn: () => get<BatchDetail>(`/batches/${id}`) });
+  const batch = home.data ?? null;
+  const choose = useMutation({
+    mutationFn: (submission: string) => put<BatchDetail>(`/batches/${id}/active-submission`, { submission_id: submission }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(batchKey(id), updated);
+      queryClient.invalidateQueries({ queryKey: ["grades"] });
+      queryClient.invalidateQueries({ queryKey: ["overview"] });
+      toast("ok", "已切换用于出分的提交");
+    },
+    onError: (error) => toast("error", error.message),
+  });
   const activeJob = jobId ?? batch?.active_job ?? null;
   const job = useQuery({
     queryKey: ["job", activeJob],
@@ -62,7 +94,7 @@ export function HomeworkPage() {
     if (activeJob && !jobId) setJobId(activeJob);
   }, [activeJob, jobId]);
   useEffect(() => {
-    queryClient.invalidateQueries({ queryKey: HOMEWORK });
+    queryClient.invalidateQueries({ queryKey: ["batch"] });
     if (jobState === "done" || jobState === "error") {
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       if (jobState === "done") toast("ok", "作业已批改完成");
@@ -97,7 +129,7 @@ export function HomeworkPage() {
       </Page>
     );
 
-  const uploadDialog = <UploadDialog open={uploading} onOpenChange={setUploading} />;
+  const uploadDialog = <UploadDialog batch={home.data} open={uploading} onOpenChange={setUploading} />;
   const uploadButton = (variant: "primary" | "secondary") => (
     <Button variant={variant} icon={<UploadCloud size={15} />} onClick={() => setUploading(true)}>
       上传作业
@@ -107,25 +139,12 @@ export function HomeworkPage() {
   if (!batch || batch.submission_count === 0)
     return (
       <Page>
-        <PageHeader
-          eyebrow="作业管理"
-          title="作业管理"
-          description="在这里上传、删除和批改学生作业，查看成绩并导出。"
-        />
+        <PageHeader eyebrow="收件批次" title={home.data.name} description={batchDescription(home.data)}
+          actions={<Link to={`/tasks/${home.data.version.task_id}`}><Button variant="secondary">返回作业</Button></Link>} />
         <Card rise={false}>
-          {home.data.ready ? (
-            <Empty icon={<FileStack size={20} />} title="还没有作业" action={uploadButton("primary")}>
-              上传学生提交的压缩包，每个压缩包对应一个小组的作业。
-            </Empty>
-          ) : (
-            <Empty
-              icon={<FileStack size={20} />}
-              title="还没有启用评分标准"
-              action={<Link to="/assignments"><Button variant="primary">去启用评分标准</Button></Link>}
-            >
-              启用评分标准之后，就可以在这里上传学生作业。
-            </Empty>
-          )}
+          <Empty icon={<FileStack size={20} />} title="这个批次还没有提交" action={uploadButton("primary")}>
+            每个文件是一份提交。多份材料可以放在一个 ZIP 里。
+          </Empty>
         </Card>
         {uploadDialog}
       </Page>
@@ -134,7 +153,7 @@ export function HomeworkPage() {
   const data = batch;
   const count = (keys: SubmissionStatus[]) => keys.reduce((n, k) => n + (data.status_counts[k] ?? 0), 0);
   const running = jobState === "queued" || jobState === "running";
-  const pendingApproval = data.submissions.filter((s) => !LOCKED.includes(s.status));
+  const pendingApproval = data.submissions.filter((s) => s.active && !LOCKED.includes(s.status));
   const chosenRows = data.submissions.filter((s) => picked.includes(s.id));
   const toggle = (id: string) =>
     setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
@@ -144,10 +163,11 @@ export function HomeworkPage() {
     <Page>
       <PageHeader
         eyebrow="作业管理"
-        title="作业管理"
-        description={`共 ${data.submission_count} 份作业。在“作业列表”里可以删除作业，或单独重新批改某一份。`}
+        title={data.name}
+        description={batchDescription(data)}
         actions={
           <div className="flex gap-2">
+            <Link to={`/tasks/${data.version.task_id}`}><Button variant="ghost">返回作业</Button></Link>
             {uploadButton("secondary")}
             <Button
               variant="primary"
@@ -163,7 +183,7 @@ export function HomeworkPage() {
 
       <Stagger className="grid grid-cols-12 gap-4">
         <Card className="col-span-3">
-          <Stat label="作业" value={<CountUp value={data.submission_count} />} sub="每个压缩包是一个小组的作业" />
+          <Stat label="作业" value={<CountUp value={data.submission_count} />} sub={data.submission_mode === "group" ? "小组提交" : "个人提交"} />
         </Card>
         <Card className="col-span-3">
           <Stat
@@ -177,9 +197,9 @@ export function HomeworkPage() {
         </Card>
         <Card className="col-span-3">
           <Stat
-            label="平均总分"
+            label={data.provisional_count ? "平均总分（暂计）" : "平均总分"}
             value={data.average_total === null ? <span className="text-ink-3">待定</span> : <CountUp value={data.average_total} digits={1} />}
-            sub={data.resolved_count ? `只统计总分已确定的 ${data.resolved_count} 份` : "还没有总分已确定的作业"}
+            sub={averageHint(data.average_count, data.provisional_count)}
           />
         </Card>
 
@@ -290,6 +310,7 @@ export function HomeworkPage() {
                         picked={picked.includes(row.id)}
                         onPick={() => toggle(row.id)}
                         onRerun={running ? undefined : () => setRunFor(row)}
+                        onSelect={!row.active && row.owner_key && !running && !choose.isPending ? () => choose.mutate(row.id) : undefined}
                         onDelete={() => setDoomed([row])}
                       />
                     </motion.div>
@@ -303,12 +324,12 @@ export function HomeworkPage() {
         <div className="col-span-4 flex flex-col gap-4">
           <Card title="分数概览" hint="斜纹表示总分还没确定，只显示已确定的部分。">
             <div className="space-y-2.5 px-5 pb-5 pt-4">
-              {data.submissions.map((s) => (
+              {data.submissions.filter((s) => s.active).map((s) => (
                 <Link key={s.id} to={`/submissions/${s.id}`} className="group grid grid-cols-[88px_1fr_52px] items-center gap-3">
                   <span className="truncate text-xs text-ink-2 group-hover:text-accent" title={s.label}>{s.label}</span>
                   <Meter
                     value={s.proposed_total ?? s.resolved_points}
-                    max={100}
+                    max={data.version.max_points}
                     partial={s.proposed_total === null}
                     tone={s.proposed_total === null ? "warn" : "accent"}
                   />
@@ -360,6 +381,7 @@ function SubmissionLine({
   picked,
   onPick,
   onRerun,
+  onSelect,
   onDelete,
 }: {
   row: SubmissionRow;
@@ -367,6 +389,7 @@ function SubmissionLine({
   picked: boolean;
   onPick: () => void;
   onRerun?: () => void;
+  onSelect?: () => void;
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
@@ -401,6 +424,10 @@ function SubmissionLine({
         {row.members.length > 0 && (
           <span className="num block truncate text-[11px] text-ink-3">{row.members.map((m) => m.student_id).filter(Boolean).join(" ")}</span>
         )}
+        {!row.active && <div className="mt-1 text-[11px] text-ink-3">
+          其他修订 {onSelect && <button type="button" className="ml-1 font-medium text-accent hover:underline"
+            onClick={(e) => { e.stopPropagation(); onSelect(); }}>用于出分</button>}
+        </div>}
       </span>
       <span>
         <Pill tone={status.tone}>{row.busy ? "批改中" : status.label}</Pill>
@@ -472,19 +499,29 @@ function SubmissionLine({
   );
 }
 
-function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function batchDescription(batch: BatchDetail) {
+  return `${batch.version.title} · ${batch.version.version} · 满分 ${batch.version.max_points} 分`;
+}
+
+function UploadDialog({ batch, open, onOpenChange }: { batch: BatchDetail; open: boolean; onOpenChange: (open: boolean) => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [over, setOver] = useState(false);
+  const [allowDuplicate, setAllowDuplicate] = useState(false);
+  const [owners, setOwners] = useState<Record<string, string>>({});
+  const keys = useRef(new WeakMap<File, string>());
+  const extensions = ["zip", ...batch.document_formats];
+  const keyFor = (file: File) => file.name + file.size;
 
   const add = (list: FileList | File[]) => {
-    const zips = Array.from(list).filter((f) => f.name.toLowerCase().endsWith(".zip"));
-    if (zips.length < Array.from(list).length) toast("error", "只能上传 ZIP 压缩包，其他文件已忽略");
+    const accepted = Array.from(list).filter((f) => extensions.includes(f.name.split(".").pop()?.toLowerCase() ?? ""));
+    accepted.forEach((file) => keys.current.set(file, Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-")));
+    if (accepted.length < Array.from(list).length) toast("error", `此批次接收 ${extensions.join("、")} 文件`);
     setFiles((current) => [
       ...current,
-      ...zips.filter((f) => !current.some((c) => c.name === f.name && c.size === f.size)),
+      ...accepted.filter((f) => !current.some((c) => c.name === f.name && c.size === f.size)),
     ]);
   };
 
@@ -492,10 +529,15 @@ function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
     mutationFn: () => {
       const form = new FormData();
       files.forEach((file) => form.append("files", file));
-      return upload<Homework>("/homework/upload", form);
+      form.set("metadata", JSON.stringify(files.map((file) => ({
+        upload_key: keys.current.get(file), owner_key: owners[keyFor(file)]?.trim() || null, allow_duplicate: allowDuplicate,
+      }))));
+      return upload<Homework>(`/batches/${batch.id}/submissions`, form);
     },
     onSuccess: (result) => {
-      queryClient.setQueryData(HOMEWORK, { batch: result.batch, ready: result.ready });
+      queryClient.setQueryData(batchKey(batch.id), result.batch);
+      queryClient.invalidateQueries({ queryKey: ["batches"] });
+      queryClient.invalidateQueries({ queryKey: ["task-batches", batch.version.task_id] });
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       const outcomes = result.outcomes ?? [];
       const names = (kind: string) => files.filter((_, i) => outcomes[i]?.outcome === kind).map((f) => f.name);
@@ -504,9 +546,13 @@ function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
       const parts = [`新增 ${added.length} 份作业`];
       if (unsafe) parts.push(`其中 ${unsafe} 份没有通过安全检查，需要查看`);
       if (names("duplicate").length) parts.push(`已存在、已跳过：${names("duplicate").join("、")}`);
-      if (names("rejected").length) parts.push(`未能导入：${names("rejected").join("、")}`);
+      if (names("rejected").length) parts.push(`未能导入：${files.flatMap((f, i) => {
+        const outcome = outcomes[i];
+        return outcome?.outcome === "rejected" ? [`${f.name}${outcome.reason ? `（${outcome.reason}）` : ""}`] : [];
+      }).join("、")}`);
       toast(names("rejected").length ? "error" : "ok", parts.join("；"));
       setFiles([]);
+      setOwners({});
       onOpenChange(false);
     },
   });
@@ -522,7 +568,7 @@ function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
       open={open}
       onOpenChange={onOpenChange}
       title="上传作业"
-      description="每个压缩包对应一个小组的作业。系统会先做安全检查，压缩包里自带的脚本和程序不会被运行；已经上传过的压缩包会自动跳过。"
+      description={`${batchDescription(batch)} · ${batch.name}`}
       width={560}
     >
       <div className="space-y-5">
@@ -545,12 +591,12 @@ function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
           <motion.div animate={{ y: over ? -4 : 0 }} className="text-ink-3">
             <UploadCloud size={26} strokeWidth={1.5} />
           </motion.div>
-          <div className="mt-2 text-[13px] font-medium">把压缩包拖到这里，或点击选择</div>
-          <div className="mt-0.5 text-xs text-ink-3">可以一次选择多个小组的作业</div>
+          <div className="mt-2 text-[13px] font-medium">拖入文件，或点击选择</div>
+          <div className="mt-0.5 text-xs text-ink-3">{extensions.map((ext) => ext.toUpperCase()).join("、")} · 每个文件是一份提交</div>
           <input
             ref={input}
             type="file"
-            accept=".zip"
+            accept={extensions.map((ext) => `.${ext}`).join(",")}
             multiple
             hidden
             onChange={(e) => {
@@ -575,6 +621,8 @@ function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
                   <FileArchive size={14} className="shrink-0 text-ink-3" />
                   <span className="min-w-0 flex-1 truncate py-1.5">{file.name}</span>
                   <span className="num text-xs text-ink-3">{fmtBytes(file.size)}</span>
+                  <Input aria-label={`${file.name} 提交人`} className="my-1 w-28" placeholder="学号或组号（选填）"
+                    maxLength={100} value={owners[keyFor(file)] ?? ""} onChange={(e) => setOwners({ ...owners, [keyFor(file)]: e.target.value })} />
                   <button
                     aria-label="移除"
                     onClick={() => setFiles((list) => list.filter((f) => f !== file))}
@@ -588,11 +636,15 @@ function UploadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
           </ul>
         )}
 
+        <label className="flex items-center gap-2 text-xs text-ink-2">
+          <input type="checkbox" checked={allowDuplicate} onChange={(e) => setAllowDuplicate(e.target.checked)} />
+          将没有提交人编号的同内容文件作为独立提交
+        </label>
         {send.error && <ErrorNote error={send.error} />}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
           <Button variant="primary" loading={send.isPending} disabled={files.length === 0} onClick={() => send.mutate()}>
-            上传 {files.length || ""} 个压缩包
+            上传 {files.length || ""} 个文件
           </Button>
         </div>
       </div>
@@ -623,7 +675,7 @@ function DeleteDialog({
       onClose();
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: HOMEWORK });
+      queryClient.invalidateQueries({ queryKey: ["batch"] });
       queryClient.invalidateQueries({ queryKey: ["grades"] });
       queryClient.invalidateQueries({ queryKey: ["overview"] });
     },
@@ -725,7 +777,7 @@ function RunDialog({
   onStarted: (job: Job) => void;
 }) {
   const [mode, setMode] = useState<"resume" | "from" | "force">("resume");
-  const [stage, setStage] = useState("review");
+  const [stage, setStage] = useState(batch.stages.includes("review") ? "review" : batch.stages.at(-1) ?? "index");
   const [offline, setOffline] = useState(false);
   const locked = only ? 0 : batch.submissions.filter((s) => LOCKED.includes(s.status)).length;
   const run = useMutation({
@@ -751,7 +803,7 @@ function RunDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={only ? `重新批改：${only.label}` : "开始批改"}
-      description="系统会在隔离、断网的环境里用源码重新编译并运行学生程序；压缩包里自带的脚本和程序不会被运行。"
+      description={batch.version.runner === "materials" ? "按发布版本整理材料和评分。" : "程序会在隔离环境中编译并运行。"}
     >
       <div className="space-y-2">
         {options.map((option) => (
@@ -774,7 +826,7 @@ function RunDialog({
                   id="run-stage"
                   value={stage}
                   onChange={setStage}
-                  options={Object.entries(stageLabel).map(([id, label]) => ({ id, label }))}
+                  options={batch.stages.map((id) => ({ id, label: stageLabel[id] ?? id }))}
                 />
               </div>
             )}
@@ -791,7 +843,7 @@ function RunDialog({
         <span>
           <span className="block text-[13px] font-medium">不使用 AI</span>
           <span className="block text-xs text-ink-3">
-            只整理材料并尝试编译；程序怎么操作、报告写得如何都留给教师查看。
+            材料评阅等待教师，确定性测试按所选方式执行。
           </span>
         </span>
       </label>
@@ -819,21 +871,24 @@ function RunDialog({
 function ExportPanel({ batch, pending }: { batch: BatchDetail; pending: SubmissionRow[] }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const approved = batch.submissions.filter((s) => s.active && LOCKED.includes(s.status));
   const exporting = useMutation({
-    mutationFn: () => post<ExportFile[]>(`/batches/${batch.id}/export`, { format: "all" }),
+    mutationFn: (purpose: "draft" | "official") => post<ExportFile[]>(`/batches/${batch.id}/export`, {
+      format: "all", purpose, ...(purpose === "official" && pending.length ? { submissions: approved.map((s) => s.id) } : {}),
+    }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: HOMEWORK });
+      queryClient.invalidateQueries({ queryKey: ["batch"] });
       queryClient.invalidateQueries({ queryKey: ["overview"] });
       toast("ok", "成绩表和报告已生成");
     },
   });
   const blocked = batch.submission_count === 0;
   return (
-    <Card title="导出成绩" hint="随时可以导出；成绩表里会注明每份作业是否已确认、还有几项未评。">
+    <Card title="导出成绩" hint="草稿可随时导出。正式导出需要教师确认所选成绩。">
       <div className="space-y-3 px-5 pb-5 pt-4">
         {pending.length > 0 && (
           <div className="rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-xs text-ink-2">
-            提醒：还有 <span className="num font-semibold text-ink">{pending.length}</span> 份成绩未确认，可以先导出，也可以点开查看：
+            提醒：还有 <span className="num font-semibold text-ink">{pending.length}</span> 份成绩未确认，可以点开复核。
             <span className="mt-1.5 flex flex-wrap gap-1">
               {pending.map((s) => (
                 <Link key={s.id} to={`/submissions/${s.id}`} className="rounded-md border border-line px-1.5 py-0.5 hover:border-accent hover:text-accent">
@@ -849,9 +904,13 @@ function ExportPanel({ batch, pending }: { batch: BatchDetail; pending: Submissi
           icon={<FileDown size={15} />}
           disabled={blocked}
           loading={exporting.isPending}
-          onClick={() => exporting.mutate()}
+          onClick={() => exporting.mutate("draft")}
         >
-          导出成绩表和报告
+          导出草稿
+        </Button>
+        <Button className="w-full" variant="secondary" icon={<FileDown size={15} />}
+          disabled={!approved.length || exporting.isPending} onClick={() => exporting.mutate("official")}>
+          {pending.length ? `正式导出已确认的 ${approved.length} 份` : "导出正式成绩"}
         </Button>
         {exporting.error && <ErrorNote error={exporting.error} />}
         {batch.exports.length > 0 && (
@@ -860,7 +919,7 @@ function ExportPanel({ batch, pending }: { batch: BatchDetail; pending: Submissi
               <li key={file.name}>
                 <button
                   onClick={() =>
-                    download(`/batches/${batch.id}/export/${encodeURIComponent(file.name)}`, file.name).catch((e) =>
+                    download(file.export_id ? `/batches/${batch.id}/exports/${file.export_id}/${encodeURIComponent(file.name)}` : `/batches/${batch.id}/export/${encodeURIComponent(file.name)}`, file.name).catch((e) =>
                       toast("error", e.message),
                     )
                   }

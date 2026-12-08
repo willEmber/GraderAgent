@@ -8,7 +8,7 @@ import {
   Button, Card, Dialog, ease, ErrorNote, Field, Input, Notice, Page, Pill, Skeleton, Tabs, Tag, Textarea, Tip, useToast,
 } from "../components/ui";
 import { get, post, type SubmissionDetail, type TestStatus } from "../lib/api";
-import { flagOf, fmtScore, modelLabel, submissionStatus, testStatus } from "../lib/format";
+import { flagOf, fmtScore, submissionStatus, testStatus } from "../lib/format";
 import { EvidenceTab, HistoryTab, MaterialsTab, PlanTab } from "./submission/OtherTabs";
 import { ScoresTab } from "./submission/ScoresTab";
 import { awaitsTeacher, type TabId, useWorkbenchNav } from "./submission/shared";
@@ -42,16 +42,16 @@ export function SubmissionPage() {
   const locked = data.busy ? "正在批改，完成后才能修改" : approved ? "成绩已确认，修改前请先撤销确认" : null;
   const tabs: { id: TabId; label: string; count?: number }[] = [
     { id: "scores", label: "评分", count: data.scores.length },
-    { id: "tests", label: "测试", count: data.teacher_tests.length },
+    ...(data.stages.includes("execute") ? [{ id: "tests" as const, label: "测试", count: data.teacher_tests.length }] : []),
     { id: "evidence", label: "评分依据", count: data.evidence.length },
     { id: "materials", label: "作业材料" },
-    { id: "plan", label: "运行方式" },
+    ...(data.stages.includes("interpret") ? [{ id: "plan" as const, label: "运行方式" }] : []),
     { id: "history", label: "处理与操作记录" },
   ];
 
   return (
     <Page>
-      <Link to="/homework" className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
+      <Link to={data.batch_ids.length ? `/batches/${data.batch_ids[0]}` : "/homework"} className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
         <ArrowLeft size={13} /> 返回作业管理
       </Link>
       <Summary data={data} locked={locked} approved={approved} onScore={goScore} />
@@ -140,7 +140,8 @@ function Summary({
   return (
     <Card rise={false} className="relative overflow-hidden">
       <div className="flex items-stretch gap-8 p-6">
-        <ScoreRing total={data.proposed_total} resolved={resolvedPoints} unresolved={unresolved.length} />
+        <ScoreRing total={data.proposed_total} resolved={resolvedPoints} unresolved={unresolved.length}
+          max={data.max_points ?? 100} pendingPoints={data.pending_max_points} />
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -156,14 +157,13 @@ function Summary({
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {data.members.map((m) => m.student_id && <Tag key={m.key}>{data.members.length > 1 ? `${m.name} ` : "学号 "}{m.student_id}</Tag>)}
             {data.class_name && <Tag>{data.class_name}</Tag>}
-            {modelLabel(data.model) && <Tag>AI 模型 {modelLabel(data.model)}</Tag>}
             <Tip label={`原始压缩包的校验码：${data.archive_hash}`}>
               <span><Tag>原始文件已存档</Tag></span>
             </Tip>
             {data.reviewer && <Tag>确认人 {data.reviewer}</Tag>}
           </div>
 
-          <div className="mt-5 grid grid-cols-5 gap-4">
+          <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(105px,1fr))] gap-4">
             {data.rubric.categories.map((category) => {
               const scores = data.scores.filter((s) => s.category === category.id);
               const resolved = scores.length > 0 && scores.every((s) => (s.teacher_score ?? s.suggested_score) !== null);

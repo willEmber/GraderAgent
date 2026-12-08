@@ -16,7 +16,8 @@ def verify_citation(citation: Citation, artifacts: list[Artifact]) -> bool:
     if citation.end_line > len(lines):
         return False
     fragment = "\n".join(lines[citation.start_line - 1 : citation.end_line])
-    return normalize(citation.excerpt) in normalize(fragment)
+    excerpt = normalize(citation.excerpt)
+    return bool(excerpt) and excerpt in normalize(fragment)
 
 
 def align_citation(citation: Citation, artifacts: list[Artifact]) -> Citation:

@@ -43,7 +43,7 @@ export function Assignments() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [selected, setSelected] = useState<string | null>(null);
-  const list = useQuery({ queryKey: ["assignments"], queryFn: () => get<AssignmentSummary[]>("/assignments") });
+  const list = useQuery({ queryKey: ["assignments"], queryFn: () => get<AssignmentSummary[]>("/assignments").then((items) => items.filter((item) => item.rubric_version !== "2")) });
   const current = selected ?? list.data?.[0]?.id ?? null;
   const detail = useQuery({
     queryKey: ["assignment", current],
@@ -75,7 +75,7 @@ export function Assignments() {
         eyebrow="评分标准"
         title="评分标准与测试项目"
         description="这里是批改所依据的分值构成和测试项目。启用后，已经上传的作业不会再受后续修改的影响。"
-        actions={
+        actions={(
           <>
             <Button icon={<ClipboardCheck size={15} />} loading={validate.isPending} onClick={() => validate.mutate()}>
               检查评分标准
@@ -84,7 +84,7 @@ export function Assignments() {
               启用评分标准
             </Button>
           </>
-        }
+        )}
       />
       {list.error && <ErrorNote error={list.error} />}
       {list.data?.length === 0 && (

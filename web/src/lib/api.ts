@@ -42,6 +42,7 @@ export interface SubmissionRow extends Identity {
   id: string;
   status: SubmissionStatus;
   flags: string[];
+  graded: boolean;
   proposed_total: number | null;
   resolved_points: number;
   unresolved_items: number;
@@ -49,9 +50,10 @@ export interface SubmissionRow extends Identity {
   test_counts: Partial<Record<TestStatus, number>>;
   categories: Record<string, CategoryPoints>;
   reviewer: string | null;
-  model: string | null;
   imported_at: string;
   busy: boolean;
+  active: boolean;
+  owner_key: string | null;
 }
 
 export interface AuditEvent {
@@ -94,6 +96,8 @@ export interface Overview {
   flag_counts: Record<string, number>;
   test_status_counts: Partial<Record<TestStatus, number>>;
   average_total: number | null;
+  average_count: number;
+  provisional_count: number;
   resolved_count: number;
   totals: number[];
   category_rates: { id: string; title: string; rate: number; count: number }[];
@@ -101,16 +105,37 @@ export interface Overview {
   matrix: Pick<SubmissionRow, "id" | "label" | "status" | "tests">[];
   recent_audit: AuditEvent[];
   active_jobs: Job[];
+  batch_id: string | null;
+  batches: BatchSummary[];
+  max_points: number | null;
+}
+
+export type Runner = "materials" | "c_stdio" | "legacy_c_project";
+
+export interface TaskVersion {
+  id: string;
+  task_id: string;
+  title: string;
+  version: string;
+  version_no: number;
+  max_points: number;
+  config_hash: string;
+  runner: Runner;
 }
 
 export interface BatchSummary {
   id: string;
   assignment_id: string;
+  name: string;
+  version: TaskVersion;
   created_at: string;
   submission_count: number;
+  active_count: number;
   import_errors: { input_index: number; error: string }[];
   status_counts: Partial<Record<SubmissionStatus, number>>;
   average_total: number | null;
+  average_count: number;
+  provisional_count: number;
   resolved_count: number;
   active_job: string | null;
 }
@@ -118,6 +143,8 @@ export interface BatchSummary {
 export interface ExportFile {
   name: string;
   size: number;
+  purpose?: "draft" | "official";
+  export_id?: string;
 }
 
 export interface BatchDetail extends BatchSummary {
@@ -127,6 +154,9 @@ export interface BatchDetail extends BatchSummary {
   draft: boolean;
   asset_provenance: string;
   exports: ExportFile[];
+  stages: string[];
+  document_formats: string[];
+  submission_mode: "individual" | "group";
 }
 
 /** 作业管理页的数据：全部作业都在同一份列表里；还没上传过作业时 batch 为空。 */
@@ -135,7 +165,7 @@ export interface Homework {
   /** 是否已有可用的评分标准。 */
   ready: boolean;
   /** 仅上传接口返回：按上传顺序给出每个压缩包的结果。 */
-  outcomes?: { outcome: "added" | "duplicate" | "rejected"; id?: string; unsafe?: boolean }[];
+  outcomes?: { outcome: "added" | "duplicate" | "rejected"; id?: string; unsafe?: boolean; reason?: string }[];
 }
 
 export interface GradeItem {
@@ -183,6 +213,21 @@ export interface Score {
   reason: string;
   evidence_refs: string[];
   review_status: "NEEDS_REVIEW" | "READY_FOR_REVIEW" | "APPROVED";
+  criteria?: CriterionScore[];
+  pending_max_points?: number | null;
+}
+
+export interface CriterionScore {
+  id: string;
+  max_points: number;
+  resolved_points: number;
+  pending_max_points: number;
+  suggested_points: number | null;
+  teacher_points: number | null;
+  teacher_reason: string | null;
+  needs_recheck: boolean;
+  reason: string;
+  cases: Record<string, number | null>;
 }
 
 export interface TestResult {
@@ -207,7 +252,7 @@ export interface Citation {
 
 export interface Finding {
   criterion_id: string;
-  level: "full" | "mostly" | "partial" | "absent" | "insufficient_evidence";
+  level: string;
   rationale: string;
   citations: Citation[];
   checked_artifacts: string[];
@@ -228,10 +273,12 @@ export interface Evidence {
 export interface Criterion {
   id: string;
   title: string;
+  description?: string | null;
   points: number;
   source: "tests" | "finding" | "teacher_only";
   cases: string[];
   roles: string[];
+  levels?: TaskLevel[];
 }
 
 export interface Rubric {
@@ -253,7 +300,6 @@ export interface SubmissionDetail extends Identity {
   archive_hash: string;
   config_hash: string | null;
   draft: boolean;
-  asset_provenance: string | null;
   scores: Score[];
   proposed_total: number | null;
   flags: string[];
@@ -274,11 +320,17 @@ export interface SubmissionDetail extends Identity {
   rubric: Rubric;
   test_counts: Partial<Record<TestStatus, number>>;
   manual_review_reasons: string[];
-  model: string | null;
   import_error: string | null;
   pipeline_error: string | null;
   privacy: string | null;
   busy: boolean;
+  runner: Runner;
+  stages: string[];
+  max_points: number | null;
+  pending_max_points: number | null;
+  result_revision: number | null;
+  materials: MaterialRule[];
+  build_entry: string | null;
 }
 
 export interface ArtifactMeta {
@@ -341,8 +393,6 @@ export interface StageRun {
   id: string;
   stage: string;
   attempt: number;
-  model?: string;
-  prompt_version?: string;
   started: string;
   ended: string;
   outcome: "complete" | "retryable" | "error";
@@ -365,6 +415,7 @@ export interface AssignmentSummary {
 }
 
 export interface AssignmentDetail extends AssignmentSummary {
+  task?: TaskConfig;
   rubric: Rubric;
   suite: {
     version: string;
@@ -378,9 +429,91 @@ export interface AssignmentDetail extends AssignmentSummary {
   spec_hash: string | null;
 }
 
+export interface TaskSummary {
+  id: string;
+  title: string;
+  versions: TaskVersion[];
+  has_draft: boolean;
+}
+
+export interface MaterialRule {
+  role: string;
+  title: string;
+  required: boolean;
+  formats: string[];
+}
+
+export interface TaskLevel {
+  id: string;
+  points: number;
+  description: string;
+}
+
+export interface TaskCriterion {
+  id: string;
+  title: string;
+  points: number;
+  source: Criterion["source"];
+  roles?: string[];
+  description?: string | null;
+  levels?: TaskLevel[];
+  case_points?: Record<string, number>;
+}
+
+export interface TaskRubric {
+  max_points: number;
+  categories: {
+    id: string;
+    title: string;
+    items: { id: string; title: string; criteria: TaskCriterion[] }[];
+  }[];
+}
+
+export interface TaskCase {
+  id: string;
+  title?: string | null;
+  stdin?: string | null;
+  input_asset?: string | null;
+  expected_stdout?: string | null;
+  expected_asset?: string | null;
+  tier?: "core" | "extended";
+}
+
+export interface TaskConfig {
+  schema_version: 2;
+  title: string;
+  instructions: string;
+  runner: Runner;
+  submission: { mode: "individual" | "group"; materials: MaterialRule[] };
+  rubric: TaskRubric;
+  specification_asset?: string | null;
+  tests?: {
+    comparator?: "text_exact" | "integer_sequence";
+    cases: TaskCase[];
+  };
+}
+
+export interface TaskDraft {
+  task_id: string;
+  revision: number;
+  payload: TaskConfig;
+  assets: Record<string, string>;
+}
+
+export interface DraftValidation {
+  valid: boolean;
+  errors: { field_path: string; message: string }[];
+}
+
+export interface Preview {
+  id: string;
+  draft_revision: number;
+  job: Job | null;
+  result?: Pick<SubmissionDetail, "scores" | "findings" | "flags" | "teacher_tests" | "proposed_total">;
+}
+
 export interface Doctor {
   checks: Record<string, boolean | string | null>;
-  models: string[];
   workspace: string;
 }
 
@@ -428,6 +561,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public details?: { errors?: DraftValidation["errors"]; affected_ids?: string[] },
   ) {
     super(message);
   }
@@ -453,13 +587,9 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   if (!response.ok) {
     // 只把写给教师看的中文提示原样带出；程序内部的报错文字一律换成平实的说法。
     let message = CALM;
-    try {
-      const body = await response.json();
-      if (typeof body.detail === "string" && /[\u4e00-\u9fff]/.test(body.detail)) message = body.detail;
-    } catch {
-      /* 非 JSON 响应保留默认提示 */
-    }
-    throw new ApiError(response.status, message);
+    const body = await response.json().catch(() => null);
+    if (typeof body?.detail === "string" && /[\u4e00-\u9fff]/.test(body.detail)) message = body.detail;
+    throw new ApiError(response.status, message, body);
   }
   return response;
 }
@@ -476,6 +606,14 @@ export async function post<T>(path: string, body: Record<string, unknown> = {}):
     body: JSON.stringify({ ...body, actor: session.actor }),
   });
   return response.json();
+}
+
+export async function put<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  return (await request(path, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })).json();
 }
 
 export async function upload<T>(path: string, form: FormData): Promise<T> {

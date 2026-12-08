@@ -7,9 +7,8 @@ import { Link } from "react-router";
 import { Meter } from "../components/charts";
 import { Card, ease, Empty, ErrorNote, Pill, Skeleton, Tip } from "../components/ui";
 import { get, type GradeItem, type GradeRow, type GradeSheet, type SubmissionStatus } from "../lib/api";
-import { fmtScore, levelInfo, submissionStatus, testStatus } from "../lib/format";
+import { averageHint, fmtScore, levelInfo, submissionStatus, testStatus } from "../lib/format";
 
-const COLUMNS = "grid-cols-[56px_176px_repeat(5,minmax(0,1fr))_104px_104px_28px]";
 // 状态标签直接通向这份作业的评阅页，提示里说明进去能做什么。
 const ENTER: Record<SubmissionStatus, string> = {
   IMPORTED: "查看这份作业",
@@ -55,6 +54,7 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
     );
 
   const pending = data.stats.provisional;
+  const columns = { gridTemplateColumns: `56px 176px repeat(${data.categories.length}, minmax(80px, 1fr)) 104px 104px 28px` };
   return (
     <Card
       rise={false}
@@ -81,7 +81,7 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
     >
       <div className="overflow-x-auto px-2 pb-2 pt-4">
         <div className="min-w-[1080px]" role="table" aria-label="成绩表">
-          <div role="row" className={clsx("grid items-end gap-3 px-3 pb-2 text-[11px] text-ink-3", COLUMNS)}>
+          <div role="row" style={columns} className="grid items-end gap-3 px-3 pb-2 text-[11px] text-ink-3">
             <SortHeader label="排名" active={sort === "rank"} onClick={() => setSort("rank")} />
             <span>成员</span>
             {data.categories.map((category) => (
@@ -101,11 +101,10 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
           {rows.map((row) => (
             <motion.div key={row.id} layout transition={{ duration: 0.35, ease }} className="border-t border-line">
               <div
-                role="row"
+                role="row" style={columns}
                 onClick={() => setOpen(open === row.id ? null : row.id)}
                 className={clsx(
                   "grid w-full cursor-pointer items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-surface-2",
-                  COLUMNS,
                   open === row.id && "bg-surface-2",
                 )}
               >
@@ -184,13 +183,13 @@ export function GradeTable({ batchId, refreshKey }: { batchId: string; refreshKe
             </motion.div>
           ))}
 
-          <div role="row" className={clsx("grid items-center gap-3 border-t border-line-strong px-3 py-3 text-xs text-ink-2", COLUMNS)}>
+          <div role="row" style={columns} className="grid items-center gap-3 border-t border-line-strong px-3 py-3 text-xs text-ink-2">
             <span />
             <span className="font-medium">平均</span>
             {data.categories.map((category) => {
               const average = averages.get(category.id);
               return (
-                <Tip key={category.id} label={average ? `按已评完的 ${average.count} 份计算` : "这一部分还没有评完的作业"}>
+                <Tip key={category.id} label={average ? averageHint(data.stats.ranked, data.stats.provisional) : "这一部分还没有评完的作业"}>
                   <span className="num">
                     {average ? (
                       <>
@@ -275,7 +274,7 @@ function summarize(items: GradeItem[]): string {
   if (findings.length) {
     const counts = new Map<string, number>();
     findings.forEach((f) => counts.set(f.level, (counts.get(f.level) ?? 0) + 1));
-    parts.push("材料评阅：" + [...counts].map(([level, n]) => `${levelInfo[level].label} ${n} 项`).join("、"));
+    parts.push("材料评阅：" + [...counts].map(([level, n]) => `${(levelInfo[level]?.label ?? "已评阅")} ${n} 项`).join("、"));
   }
   if (waiting) parts.push(`${waiting} 项待教师评分`);
   return parts.join(" · ") || "暂无评价";
@@ -358,7 +357,7 @@ function ItemComment({ item }: { item: GradeItem }) {
       )}
       {reviewed.map((finding, index) => (
         <p key={index}>
-          <span className="mr-1.5 font-medium text-ink">{levelInfo[finding.level].label}</span>
+          <span className="mr-1.5 font-medium text-ink">{levelInfo[finding.level]?.label ?? "材料评阅"}</span>
           {finding.rationale}
         </p>
       ))}

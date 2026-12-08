@@ -10,6 +10,7 @@ import { HomeworkPage } from "./pages/Homework";
 import { Overview } from "./pages/Overview";
 import { SubmissionPage } from "./pages/Submission";
 import { System } from "./pages/System";
+import { TaskPage, Tasks } from "./pages/Tasks";
 
 // 浅色为默认；只有教师在界面上主动切换过，才记住所选主题。
 const THEME_KEY = "grader.appearance";
@@ -44,15 +45,18 @@ export function App() {
       {ready ? (
         <Shell theme={theme} onTheme={chooseTheme} onSignOut={() => setReady(false)}>
           <Boundary resetKey={location.pathname}>
-          <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/homework" element={<HomeworkPage />} />
-            <Route path="/batches/*" element={<Navigate to="/homework" replace />} />
-            <Route path="/submissions/:id" element={<SubmissionPage />} />
-            <Route path="/assignments" element={<Assignments />} />
-            <Route path="/system" element={<System />} />
-            <Route path="*" element={<Overview />} />
-          </Routes>
+            <Routes>
+              <Route path="/" element={<Overview />} />
+              <Route path="/homework" element={<HomeworkPage />} />
+              <Route path="/batches/:id" element={<HomeworkPage />} />
+              <Route path="/batches/*" element={<Navigate to="/homework" replace />} />
+              <Route path="/tasks" element={<Tasks />} />
+              <Route path="/tasks/:id" element={<TaskPage />} />
+              <Route path="/submissions/:id" element={<SubmissionPage />} />
+              <Route path="/assignments" element={<Assignments />} />
+              <Route path="/system" element={<System />} />
+              <Route path="*" element={<Overview />} />
+            </Routes>
           </Boundary>
         </Shell>
       ) : (

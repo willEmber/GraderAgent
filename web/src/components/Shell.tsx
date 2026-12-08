@@ -23,8 +23,8 @@ import { Dialog, ease, Input, Pill, Tip } from "./ui";
 
 const NAV = [
   { to: "/", label: "总览", icon: LayoutDashboard, end: true },
-  { to: "/homework", label: "作业管理", icon: Boxes, match: ["/homework", "/submissions"] },
-  { to: "/assignments", label: "评分标准", icon: ClipboardList },
+  { to: "/homework", label: "收件与成绩", icon: Boxes, match: ["/homework", "/batches", "/submissions"] },
+  { to: "/tasks", label: "作业库", icon: ClipboardList, match: ["/tasks", "/assignments"] },
   { to: "/system", label: "系统状态", icon: Activity },
 ];
 
@@ -44,7 +44,7 @@ export function Logo() {
       </div>
       <div className="leading-tight">
         <div className="text-[13px] font-semibold tracking-tight">GraderAgent</div>
-        <div className="text-[11px] text-ink-3">C 语言作业批改助手</div>
+        <div className="text-[11px] text-ink-3">作业批改助手</div>
       </div>
     </div>
   );
@@ -116,7 +116,7 @@ export function Shell({
         <div className="mt-auto space-y-3">
           {running.length > 0 && (
             <NavLink
-              to="/homework"
+              to={`/batches/${running[0].batch_id}`}
               className="block rounded-xl border border-accent/30 bg-accent-soft p-3"
             >
               <div className="flex items-center gap-2 text-xs font-medium">

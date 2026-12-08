@@ -19,6 +19,7 @@ from grader.domain import (
     RunResult,
     Status,
     TestResult,
+    TestSuite,
     TraceJudgment,
     digest,
 )
@@ -26,6 +27,7 @@ from grader.indexer import Anonymizer
 from grader.llm import LLMError, Provider
 from grader.sandbox import BwrapBackend, RunSpec
 from grader.store import Store
+from grader.task_config import PublishedTask
 
 
 def extract_values(plan: AdapterPlan, name: str, output: str, files: dict[str, bytes]) -> list[str]:
@@ -71,7 +73,7 @@ class Executor:
         self,
         store: Store,
         submission: str,
-        config: FrozenConfig,
+        config: FrozenConfig | PublishedTask,
         artifacts: list[Artifact],
         plan: AdapterPlan,
         backend: BwrapBackend,
@@ -84,7 +86,13 @@ class Executor:
         self.build_dir.mkdir()
         self.teacher = self.root / "teacher"
         assignment = store.get("submission", submission)["data"]["assignment_id"]
-        shutil.copytree(store.root / "assignments" / assignment / "teacher_assets", self.teacher)
+        course = isinstance(config.suite, TestSuite)
+        if course:
+            shutil.copytree(
+                store.root / "assignments" / assignment / "teacher_assets", self.teacher
+            )
+        else:
+            self.teacher.mkdir()
         # Mutable only to the trusted coordinator; bwrap always mounts this tree read-only.
         self.teacher.chmod(0o700)
         for directory in self.teacher.rglob("*"):
@@ -96,7 +104,9 @@ class Executor:
         )
         self.paths = {a.relative_path: a.alias for a in artifacts}
         self.model_path = (
-            f"/teacher/{config.suite.reference_model}" if config.suite.reference_model else ""
+            f"/teacher/{config.suite.reference_model}"
+            if course and config.suite.reference_model
+            else ""
         )
         self.calibrated: dict[str, Action] = {}
         self.calibration_runs: list[str] = []
@@ -156,7 +166,7 @@ class Executor:
         by_alias = {a.alias: a for a in self.artifacts}
         last = None
         for target in self.plan.targets:
-            sources = [by_alias[a].relative_path for a in target.sources]
+            sources = ["/work/" + by_alias[a].relative_path for a in target.sources]
             argv = ["/usr/bin/gcc", f"-std={target.std}", *target.flags]
             include_dirs = {str(Path(s).parent) for s in sources}
             include_dirs.update(

@@ -1,19 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Boxes, CheckCircle2, FileStack, Gauge, Hourglass } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { CountUp, Meter, StackedBar, Stat, TestLegend, TestMatrix } from "../components/charts";
 import { AuditList } from "../components/AuditList";
 import { SystemStatus } from "../components/SystemStatus";
 import { Button, Card, Empty, ErrorNote, Page, PageHeader, Pill, Skeleton, Stagger } from "../components/ui";
 import { get, type Overview as OverviewData, type SubmissionStatus, type TestStatus } from "../lib/api";
-import { flagOf, submissionStatus, testStatus } from "../lib/format";
+import { averageHint, flagOf, submissionStatus, testStatus } from "../lib/format";
 
 const STAT_LINK = "block rounded-[14px] transition-colors hover:bg-surface-2";
 
 export function Overview() {
+  const [params, setParams] = useSearchParams();
+  const batchId = params.get("batch");
   const { data, error } = useQuery({
-    queryKey: ["overview"],
-    queryFn: () => get<OverviewData>("/overview"),
+    queryKey: batchId ? ["overview", batchId] : ["overview"],
+    queryFn: () => get<OverviewData>(batchId === "all" ? "/overview?all_batches=true"
+      : batchId ? `/overview?batch_id=${encodeURIComponent(batchId)}` : "/overview"),
   });
 
   if (error) return <Page><ErrorNote error={error} /></Page>;
@@ -28,6 +31,7 @@ export function Overview() {
       </Page>
     );
 
+  const scope = data.batch_id ? `/batches/${data.batch_id}` : "/homework";
   const status = (key: SubmissionStatus) => data.status_counts[key] ?? 0;
   const flags = Object.entries(data.flag_counts).sort((a, b) => b[1] - a[1]);
 
@@ -38,13 +42,20 @@ export function Overview() {
         title="批改进度"
         description="分数由系统按评分标准自动汇总；证据不足的项目不会按 0 分计算，正式成绩以教师确认为准。"
         actions={
-          <Link to="/homework">
-            <Button variant="primary" icon={<Boxes size={15} />}>管理作业</Button>
+          <Link to={scope}>
+            <Button variant="primary" icon={<Boxes size={15} />}>查看收件</Button>
           </Link>
         }
       />
 
       <SystemStatus />
+      {data.batches.length > 1 && <label className="mb-4 inline-flex items-center gap-2 text-xs text-ink-2">
+        查看范围
+        <select className="rounded-lg border border-line-strong bg-surface-2 px-3 py-2 text-sm" value={batchId ?? data.batch_id ?? "all"} onChange={(e) => setParams({ batch: e.target.value })}>
+          <option value="all">全部作业</option>
+          {data.batches.map((batch) => <option value={batch.id} key={batch.id}>{batch.version.title} · {batch.name} · {batch.version.version}</option>)}
+        </select>
+      </label>}
 
       {data.counts.submissions === 0 ? (
         <Card rise={false}>
@@ -52,14 +63,14 @@ export function Overview() {
             icon={<FileStack size={20} />}
             title="还没有导入任何作业"
             action={
-              <Link to={data.counts.assignments ? "/homework" : "/assignments"}>
+              <Link to={data.batch_id ? scope : "/tasks"}>
                 <Button variant="primary" icon={<ArrowRight size={15} />}>
-                  {data.counts.assignments ? "导入学生作业" : "先设置评分标准"}
+                  {data.batch_id ? "导入学生提交" : "前往作业库"}
                 </Button>
               </Link>
             }
           >
-            先在“评分标准”页启用评分标准，再到“作业管理”上传学生提交的压缩包。
+            发布评分标准并创建收件批次后即可上传。
           </Empty>
         </Card>
       ) : (
@@ -73,7 +84,7 @@ export function Overview() {
             />
           </Card>
           <Card className="col-span-3">
-            <Link to="/homework?view=list&filter=PENDING" className={STAT_LINK} title="查看这些作业">
+            <Link to={`${scope}?view=list&filter=PENDING`} className={STAT_LINK} title="查看这些作业">
             <Stat
               label="待教师处理"
               value={<CountUp value={status("NEEDS_REVIEW") + status("READY_FOR_REVIEW")} />}
@@ -83,7 +94,7 @@ export function Overview() {
             </Link>
           </Card>
           <Card className="col-span-3">
-            <Link to="/homework?view=list&filter=DONE" className={STAT_LINK} title="查看这些作业">
+            <Link to={`${scope}?view=list&filter=DONE`} className={STAT_LINK} title="查看这些作业">
             <Stat
               label="已确认成绩"
               value={<CountUp value={status("APPROVED") + status("EXPORTED")} />}
@@ -94,19 +105,15 @@ export function Overview() {
           </Card>
           <Card className="col-span-3">
             <Stat
-              label="平均总分"
+              label={data.provisional_count ? "平均总分（暂计）" : "平均总分"}
               value={
                 data.average_total === null ? (
                   <span className="text-ink-3">待定</span>
                 ) : (
-                  <CountUp value={data.average_total} digits={1} />
+                  <CountUp value={data.average_total} digits={2} />
                 )
               }
-              sub={
-                data.resolved_count
-                  ? `只统计总分已确定的 ${data.resolved_count} 份`
-                  : "还没有总分已确定的作业"
-              }
+              sub={data.max_points === null ? "选择收件批次查看" : `满分 ${data.max_points} · ${averageHint(data.average_count, data.provisional_count)}`}
               icon={<Gauge size={16} />}
             />
           </Card>
@@ -118,7 +125,7 @@ export function Overview() {
             actions={<TestLegend />}
           >
             <div className="px-5 pb-5 pt-4">
-              {data.matrix.length ? (
+              {!data.batch_id ? <Empty title="选择批次查看测试" /> : data.matrix.length ? (
                 <TestMatrix cases={data.test_cases} rows={data.matrix} />
               ) : (
                 <Empty title="还没有测试结果">开始批改后，这里会列出每份作业的测试结果。</Empty>
@@ -135,7 +142,7 @@ export function Overview() {
                     label: submissionStatus[key].label,
                     value: status(key),
                     tone: submissionStatus[key].tone,
-                    to: `/homework?view=list&filter=${key}`,
+                    to: `${scope}?view=list&filter=${key}`,
                   }))}
                 />
               </div>
@@ -162,7 +169,7 @@ export function Overview() {
           <Card
             className="col-span-4"
             title="各部分平均得分率"
-            hint="只统计该部分分数已全部确定的作业。"
+            hint={averageHint(data.average_count, data.provisional_count)}
           >
             <div className="space-y-4 px-5 pb-5 pt-4">
               {data.category_rates.length === 0 && (

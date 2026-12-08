@@ -31,6 +31,7 @@ class RunSpec:
     limits: Limits = field(default_factory=Limits)
     steps: list[InputStep] = field(default_factory=list)
     compile: bool = False
+    stdin: bytes | None = None
 
 
 class SandboxBackend(Protocol):
@@ -168,6 +169,8 @@ class BwrapBackend:
         return cmd
 
     def run(self, spec: RunSpec) -> RunResult:
+        if spec.steps and spec.stdin is not None:
+            raise ValueError("stdin and interactive steps are mutually exclusive")
         id = new_id("run")
         start = time.monotonic()
         fd = seccomp_fd(spec.compile)
@@ -181,6 +184,7 @@ class BwrapBackend:
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
         master = slave = None
+        stdin_file = None
         process = None
         selector = selectors.DefaultSelector()
         events, output, errors = [], bytearray(), bytearray()
@@ -188,9 +192,13 @@ class BwrapBackend:
         try:
             if spec.steps:
                 master, slave = pty.openpty()
+            if spec.stdin is not None:
+                stdin_file = tempfile.TemporaryFile()
+                stdin_file.write(spec.stdin)
+                stdin_file.seek(0)
             process = subprocess.Popen(
                 self.command(spec, fd),
-                stdin=slave if slave is not None else subprocess.DEVNULL,
+                stdin=slave if slave is not None else stdin_file or subprocess.DEVNULL,
                 stdout=slave if slave is not None else subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env={"PATH": "/usr/bin:/bin"},
@@ -315,6 +323,8 @@ class BwrapBackend:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=2)
             selector.close()
+            if stdin_file is not None:
+                stdin_file.close()
             for descriptor in (master, slave, fd):
                 if descriptor is not None:
                     os.close(descriptor)

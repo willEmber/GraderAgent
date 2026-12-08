@@ -8,12 +8,20 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from sqlalchemy import select
+
 from grader.domain import PolicyConfig, digest
 from grader.store import Store, new_id
 
 
 class UnsafeArchive(ValueError):
     pass
+
+
+def active_submissions(batch: dict) -> list[str]:
+    picks = set(batch.get("effective_submissions", {}).values())
+    alternatives = set(batch.get("alternate_submissions", []))
+    return [id for id in batch["submission_ids"] if id in picks or id not in alternatives]
 
 
 def archive_name(info: zipfile.ZipInfo) -> str:
@@ -125,7 +133,18 @@ def inspect_zip(blob: bytes, policy: PolicyConfig) -> list[tuple[str, bytes]]:
     return files
 
 
-def import_submission(store: Store, assignment: str, source: Path, policy: PolicyConfig) -> str:
+def import_submission(
+    store: Store,
+    assignment: str,
+    source: Path,
+    policy: PolicyConfig,
+    *,
+    batch: str | None = None,
+    upload_key: str | None = None,
+    owner_key: str | None = None,
+    allow_duplicate: bool = False,
+    document_formats: set[str] | None = None,
+) -> str:
     source = source.resolve()
     if source == store.root or source in store.root.parents:
         raise UnsafeArchive("input directory would include the grader workspace")
@@ -133,21 +152,158 @@ def import_submission(store: Store, assignment: str, source: Path, policy: Polic
         raise ValueError("input path does not exist")
     with tempfile.TemporaryDirectory(prefix="grader-import-") as scratch:
         archive = Path(scratch) / "input.zip"
+        material_hash = None
         if source.is_dir():
             canonical_directory(source, archive, policy)
         elif source.is_file():
             if source.stat().st_size > policy.max_archive_mb * 1024**2:
                 raise UnsafeArchive("archive size exceeded")
-            shutil.copyfile(source, archive)
+            suffix = source.suffix.lower().lstrip(".")
+            if suffix in (document_formats or set()):
+                if source.stat().st_size > policy.max_file_mb * 1024**2:
+                    raise UnsafeArchive("file quota exceeded")
+                content = source.read_bytes()
+                check_document(suffix, content)
+                material_hash = digest([suffix, digest(content)])
+                name = safe_name(source.name, policy)
+                with zipfile.ZipFile(archive, "w") as wrapper:
+                    wrapper.writestr(zipfile.ZipInfo(name), content)
+            elif document_formats is not None and suffix != "zip":
+                raise ValueError("此作业不接收该文件格式")
+            else:
+                shutil.copyfile(source, archive)
         else:
             raise UnsafeArchive("input is not a file/directory")
         if archive.stat().st_size > policy.max_archive_mb * 1024**2:
             raise UnsafeArchive("archive size exceeded")
         blob = archive.read_bytes()
     sha = digest(blob)
-    for row in store.list("submission", assignment):
-        if row["data"]["archive_hash"] == sha:
-            return row["id"]
+    material_hash = material_hash or sha
+    with store.write() as conn:
+        if batch:
+            scope = store.get("batch", batch)["data"]
+            if scope["assignment_id"] != assignment:
+                raise ValueError("批次与作业版本不匹配")
+            candidates = [store.get("submission", id) for id in scope["submission_ids"]]
+            receipts = store.upload_receipts
+            if upload_key:
+                received = (
+                    conn.execute(
+                        select(receipts).where(
+                            receipts.c.batch_id == batch,
+                            receipts.c.upload_key == upload_key,
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if received:
+                    if (
+                        received["material_hash"] != material_hash
+                        or received["owner_key"] != owner_key
+                    ):
+                        raise ValueError("上传重试编号已用于不同的材料或提交人")
+                    return received["submission_id"]
+        else:
+            candidates = [
+                r for r in store.list("submission", assignment) if not r["data"].get("batch_id")
+            ]
+        for row in candidates:
+            data = row["data"]
+            same = data.get("material_hash", data["archive_hash"]) == material_hash
+            if upload_key and data.get("upload_key") == upload_key:
+                if not same or data.get("owner_key") != owner_key:
+                    raise ValueError("上传重试编号已用于不同的材料或提交人")
+                return row["id"]
+        for row in candidates:
+            data = row["data"]
+            same = data.get("material_hash", data["archive_hash"]) == material_hash
+            if same and owner_key == data.get("owner_key") and (owner_key or not allow_duplicate):
+                if batch and upload_key:
+                    conn.execute(
+                        receipts.insert().values(
+                            batch_id=batch,
+                            upload_key=upload_key,
+                            submission_id=row["id"],
+                            material_hash=material_hash,
+                            owner_key=owner_key,
+                        )
+                    )
+                return row["id"]
+        id = record_submission(
+            store,
+            assignment,
+            source.name,
+            policy,
+            blob,
+            sha,
+            material_hash,
+            batch,
+            upload_key,
+            owner_key,
+        )
+        if batch:
+            conn.execute(
+                store.batch_submissions.insert().values(
+                    submission_id=id,
+                    batch_id=batch,
+                    material_hash=material_hash,
+                    owner_key=owner_key,
+                    upload_key=upload_key,
+                )
+            )
+            if upload_key:
+                conn.execute(
+                    receipts.insert().values(
+                        batch_id=batch,
+                        upload_key=upload_key,
+                        submission_id=id,
+                        material_hash=material_hash,
+                        owner_key=owner_key,
+                    )
+                )
+            scope["submission_ids"].append(id)
+            if owner_key:
+                picks = scope.setdefault("effective_submissions", {})
+                if owner_key in picks:
+                    scope.setdefault("alternate_submissions", []).append(id)
+                else:
+                    picks[owner_key] = id
+            store.update("batch", batch, scope)
+        return id
+
+
+def check_document(suffix: str, content: bytes):
+    valid = bool(content)
+    if suffix == "pdf":
+        valid = content.startswith(b"%PDF")
+    elif suffix == "docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                archive.getinfo("word/document.xml")
+                archive.getinfo("[Content_Types].xml")
+        except (zipfile.BadZipFile, KeyError):
+            valid = False
+    elif suffix in {"md", "txt"}:
+        valid = (
+            valid and b"\0" not in content and not content.startswith((b"MZ", b"\x7fELF", b"PK"))
+        )
+    if not valid:
+        raise ValueError("文件内容与所选文档格式不符")
+
+
+def record_submission(
+    store: Store,
+    assignment: str,
+    input_name: str,
+    policy: PolicyConfig,
+    blob: bytes,
+    sha: str,
+    material_hash: str,
+    batch: str | None,
+    upload_key: str | None,
+    owner_key: str | None,
+) -> str:
     original = store.root / "originals" / f"{sha}.zip"
     if not original.exists():
         original.write_bytes(blob)
@@ -162,6 +318,10 @@ def import_submission(store: Store, assignment: str, source: Path, policy: Polic
         "status": "IMPORTED",
         "flags": [],
         "assignment_id": assignment,
+        "batch_id": batch,
+        "material_hash": material_hash,
+        "upload_key": upload_key,
+        "owner_key": owner_key,
         "original": original.relative_to(store.root).as_posix(),
         "privacy": "heuristic_anonymization; roster recommended",
     }
@@ -182,7 +342,57 @@ def import_submission(store: Store, assignment: str, source: Path, policy: Polic
         data.update(status="NEEDS_REVIEW", flags=["UNSAFE_ARCHIVE"], import_error=str(exc))
     store.put("submission", data, assignment, id)
     store.put(
-        "identity_map", {"group_alias": alias, "input_name": source.name, "replacements": {}}, id
+        "identity_map", {"group_alias": alias, "input_name": input_name, "replacements": {}}, id
     )
     store.audit("submission.import", id, "local", "immutable submission archive", after=sha)
     return id
+
+
+def reuse_batch(store: Store, source_batch: str, version: str, name: str, actor: str) -> str:
+    from grader.config import frozen
+
+    config = frozen(store, version)
+    with store.write():
+        source = store.get("batch", source_batch)["data"]
+        id = store.put(
+            "batch",
+            {
+                "assignment_id": version,
+                "name": name,
+                "created_by": actor,
+                "submission_ids": [],
+                "import_errors": [],
+                "source_batch_id": source_batch,
+            },
+            version,
+        )
+        for origin in active_submissions(source):
+            old = store.get("submission", origin)["data"]
+            key = old.get("owner_key")
+            copied = import_submission(
+                store,
+                version,
+                store.root / old["original"],
+                config.policy,
+                batch=id,
+                owner_key=key,
+                upload_key=origin,
+                allow_duplicate=not key,
+            )
+            record = store.get("submission", copied)["data"]
+            if not record.get("origin_submission_id"):
+                record["origin_submission_id"] = origin
+                store.update("submission", copied, record)
+                source_identity = store.list("identity_map", origin)[0]["data"]
+                identity = store.list("identity_map", copied)[0]
+                store.update(
+                    "identity_map",
+                    identity["id"],
+                    source_identity
+                    | {
+                        "group_alias": record["group_alias"],
+                        "replacements": {},
+                    },
+                )
+                store.audit("submission.copy", copied, actor, "复用历史收件", before=origin)
+        return id

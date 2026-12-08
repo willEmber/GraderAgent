@@ -171,6 +171,7 @@ def test_group_roster_is_read_from_report_layouts():
     assert not find_members("name | value\nentropy | 7.5\n姓名 | 学号\n【填写】 | 【填写】")[
         "members"
     ]
+    assert not find_members("姓名 | 学号\n组别 | \n班级 | \n待填写 | \n")["members"]
 
 
 def test_anonymizer_does_not_disclose_paths_or_identity():

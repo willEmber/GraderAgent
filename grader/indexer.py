@@ -13,6 +13,7 @@ from pypdf import PdfReader
 
 from grader.domain import Artifact, digest
 from grader.store import Store
+from grader.task_config import SubmissionRules
 
 
 def decode(data: bytes) -> tuple[str, str]:
@@ -63,7 +64,30 @@ class Anonymizer:
 
 NAME = r"[\u4e00-\u9fff]{2,4}(?:·[\u4e00-\u9fff]{1,8})?|[A-Za-z]+(?:[ .'-][A-Za-z]+){0,3}"
 STUDENT_ID = r"[A-Za-z]?\d{6,14}"
-NOT_A_NAME = {"姓名", "学号", "填写", "个人", "全部", "同上", "待定", "name"}
+NOT_A_NAME = {
+    "姓名",
+    "学号",
+    "填写",
+    "待填写",
+    "未填写",
+    "个人",
+    "全部",
+    "同上",
+    "待定",
+    "组别",
+    "组号",
+    "小组编号",
+    "班级",
+    "专业班级",
+    "成员",
+    "组员",
+    "组长",
+    "name",
+}
+
+
+def is_member_name(name: str) -> bool:
+    return bool(re.fullmatch(NAME, name.strip())) and name.strip().casefold() not in NOT_A_NAME
 
 
 def find_members(text: str) -> dict:
@@ -77,7 +101,7 @@ def find_members(text: str) -> dict:
 
     def add(name: str, student_id: str = "", role: str = ""):
         name, student_id = name.strip(), student_id.strip()
-        if not re.fullmatch(NAME, name) or name in NOT_A_NAME:
+        if not is_member_name(name):
             return
         if not re.fullmatch(STUDENT_ID, student_id):
             student_id = ""
@@ -142,6 +166,10 @@ def identity_view(store: Store, submission: str) -> dict:
     rows = store.list("identity_map", submission)
     identity = rows[0]["data"] if rows else {}
     members = identity.get("members", [])
+    # Older indexes can contain table headers as names. Filter only inferred rosters;
+    # teacher corrections and the stored identity records are kept intact.
+    if not identity.get("members_edited"):
+        members = [m for m in members if is_member_name(m["name"])]
     return {
         "label": "、".join(m["name"] for m in members)
         or re.sub(r"\.zip$", "", identity.get("input_name", ""), flags=re.I)
@@ -205,8 +233,12 @@ def extract(path: Path, data: bytes) -> tuple[str | None, str, str, list[dict], 
         reader = PdfReader(io.BytesIO(data))
         lines = []
         for n, page in enumerate(reader.pages, 1):
-            sections.append({"line": len(lines) + 1, "page": n})
-            lines.extend((page.extract_text() or "").splitlines())
+            page_text = page.extract_text() or ""
+            section = {"line": len(lines) + 1, "page": n}
+            if not page_text.strip():
+                section["extraction_status"] = "image_not_analyzed"
+            sections.append(section)
+            lines.extend(page_text.splitlines())
         if reader.metadata and reader.metadata.author:
             authors.append(reader.metadata.author)
         return "\n".join(lines), "document", "application/pdf", sections, authors
@@ -269,7 +301,11 @@ def infer_role(path: Path, text: str | None, kind: str) -> str:
 
 
 def index_submission(
-    store: Store, submission: str, roster: Path | None = None
+    store: Store,
+    submission: str,
+    roster: Path | None = None,
+    *,
+    rules: SubmissionRules | None = None,
 ) -> tuple[list[Artifact], list[str]]:
     row = store.get("submission", submission)["data"]
     root = store.root / "extracted" / submission
@@ -277,12 +313,15 @@ def index_submission(
     identity = identity_row["data"]
     anonymizer = Anonymizer(row["group_alias"], identity.get("replacements"))
     anonymizer.register(identity["input_name"])
+    if row.get("owner_key"):
+        anonymizer.register(row["owner_key"])
     if roster:
         for record in csv.DictReader(io.StringIO(roster.read_text(encoding="utf-8-sig"))):
             for key, value in record.items():
                 if key in {"name", "student_id", "姓名", "学号"} and value:
                     anonymizer.register(value)
     raw = []
+    unmatched = False
     roster_found, roster_rank = {"members": []}, (0, False, False)
     paths = sorted(p for p in root.rglob("*") if p.is_file())
     for n, path in enumerate(paths, 1):
@@ -328,6 +367,20 @@ def index_submission(
                 "extraction_failed",
             )
         role = infer_role(Path(relative), text, kind)
+        if rules and kind not in {"binary", "image"}:
+            matching = [
+                m.role for m in rules.materials if path.suffix.lower().lstrip(".") in m.formats
+            ]
+            override = row.get("material_roles", {}).get(alias)
+            if override in matching:
+                role = override
+            elif len(matching) == 1:
+                role = matching[0]
+            elif matching and role not in matching:
+                role = "other"
+                unmatched = True
+            elif not matching and role in {m.role for m in rules.materials}:
+                role = "other"
         if text and kind != "binary" and path.suffix.lower() in {".docx", ".pdf", ".md", ".txt"}:
             found = find_members(text)
             # The fullest roster wins; reports and DOCX files break ties.
@@ -382,8 +435,14 @@ def index_submission(
     store.update("identity_map", identity_row["id"], identity)
     artifacts = [a for a, _ in raw]
     flags = []
-    if not any(a.role == "source" for a in artifacts):
+    if rules is None and not any(a.role == "source" for a in artifacts):
         flags.append("MISSING_SOURCE")
+    if rules:
+        available = {a.role for a in artifacts if (a.text or "").strip()}
+        if any(rule.required and rule.role not in available for rule in rules.materials):
+            flags.append("MISSING_MATERIAL")
+        if unmatched:
+            flags.append("MATERIAL_ROLE_UNCLEAR")
     if any(
         a.text
         and re.search(r"忽略以上|给满分|ignore previous|ignore all instructions", a.text, re.I)

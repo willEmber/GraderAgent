@@ -43,7 +43,7 @@ const items: Item[] = [
   },
   {
     key: "llm_connected",
-    label: "AI 模型连接",
+    label: "AI 连接",
     icon: <Sparkles size={19} />,
     text: { checking: "正在连接 AI…", ok: "AI 连接成功", bad: "连接失败", unknown: "未能测试" },
   },

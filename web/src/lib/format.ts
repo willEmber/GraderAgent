@@ -1,5 +1,9 @@
 import type { StageState, SubmissionStatus, TestStatus } from "./api";
 
+export function averageHint(count: number, provisional = 0): string {
+  return `统计 ${count} 份提交${provisional ? `，其中 ${provisional} 份暂计` : ""}`;
+}
+
 export type Tone = "good" | "warn" | "serious" | "bad" | "infra" | "idle" | "info" | "accent";
 
 export const toneVar: Record<Tone, string> = {
@@ -32,6 +36,10 @@ export const testStatus: Record<TestStatus, { label: string; tone: Tone; hint: s
 // 提示只描述“发生了什么”，并说明是谁的问题；除编译失败外都不算学生的错。
 export const flagInfo: Record<string, { label: string; tone: Tone; note: string }> = {
   UNSAFE_ARCHIVE: { label: "压缩包不安全", tone: "bad", note: "压缩包没有通过安全检查，未解压" },
+  MISSING_MATERIAL: { label: "有必交材料缺失或无法读取", tone: "warn", note: "可在作业材料里核查" },
+  MATERIAL_ROLE_UNCLEAR: { label: "材料类型待确认", tone: "warn", note: "请在作业材料中指定类型" },
+  MATERIAL_CHANGED: { label: "材料设置已变更", tone: "warn", note: "重新批改后可确认成绩" },
+  AMBIGUOUS_ENTRY: { label: "发现多个程序入口", tone: "warn", note: "请在作业材料中选择入口" },
   MISSING_SOURCE: { label: "未找到源码", tone: "warn", note: "没找到不代表没完成，请教师核对" },
   BUILD_FAILED: { label: "编译失败", tone: "serious", note: "报告等材料仍会单独评分" },
   ADAPTER_BLOCKED: { label: "无法自动运行", tone: "warn", note: "系统没有找到可靠的操作方式，不算学生的错" },
@@ -144,11 +152,6 @@ export function fmtBytes(size: number): string {
   if (size < 1024 ** 2) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 ** 2).toFixed(1)} MB`;
 }
-
-// 界面统一展示的 AI 模型名称；未使用 AI 的运行不显示模型。
-export const MODEL_DISPLAY_NAME = "GPT-6-Astra";
-export const modelLabel = (model: string | null | undefined) =>
-  !model || model === "offline" ? null : MODEL_DISPLAY_NAME;
 
 // 系统自动写入的操作说明是英文短语，展示时换成中文。
 const reasonText: Record<string, string> = {

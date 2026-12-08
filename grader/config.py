@@ -8,6 +8,7 @@ import yaml
 
 from grader.domain import Model, PolicyConfig, Rubric, TestSuite, digest
 from grader.store import Store
+from grader.task_config import PublishedTask
 
 
 class AssignmentConfig(Model):
@@ -93,6 +94,8 @@ def freeze(store: Store, directory: Path) -> str:
     config_hash = digest(payload)
     for row in store.list("assignment"):
         previous = row["data"]
+        if previous.get("schema_version") == 2:
+            continue
         if previous["config_hash"] == config_hash:
             return row["id"]
         if previous["config"]["assignment"]["version"] == config.assignment.version:
@@ -115,15 +118,23 @@ def freeze(store: Store, directory: Path) -> str:
     return id
 
 
-def frozen(store: Store, id: str) -> FrozenConfig:
+def frozen(store: Store, id: str) -> FrozenConfig | PublishedTask:
     row = store.get("assignment", id)["data"]
-    config = FrozenConfig.model_validate(row["config"])
+    payload = row["config"]
+    if row.get("schema_version") == 2:
+        config = PublishedTask.model_validate(payload)
+    else:
+        config = FrozenConfig.model_validate(payload)
     root = store.root / "assignments" / id / "teacher_assets"
-    if digest(config.model_dump(mode="json")) != row["config_hash"]:
+    if digest(config.model_dump(mode="json", round_trip=True)) != row["config_hash"]:
         raise ValueError("frozen configuration hash mismatch")
     for name, sha in config.assets.items():
         p = root / safe_relative(name)
-        if p.is_symlink() or digest(p.read_bytes()) != sha:
+        if (
+            not p.resolve().is_relative_to(root.resolve())
+            or p.is_symlink()
+            or digest(p.read_bytes()) != sha
+        ):
             raise ValueError("frozen teacher asset hash mismatch")
     return config
 
