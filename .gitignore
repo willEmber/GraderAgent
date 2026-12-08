@@ -19,3 +19,5 @@ dist/
 # 前端
 web/node_modules/
 web/dist/
+# Downloaded TLS bundle includes the private key.
+/27803180_www.grader.bingwenfeng.com_nginx.zip

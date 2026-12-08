@@ -1,0 +1,14 @@
+[Unit]
+Description=GraderAgent web administration
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/work/GraderAgent
+ExecStart=/data/work/GraderAgent/.venv/bin/grader --workspace /data/work/GraderAgent/workspace/production serve --host 127.0.0.1 --port 18765 --config /data/work/GraderAgent/configs/course --web /data/work/GraderAgent/web/dist
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target
